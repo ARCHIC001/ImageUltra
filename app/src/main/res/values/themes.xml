@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 冷启动底色匹配 Iris Keepsake 珍珠灰底（#F2F0F5），避免生硬黑屏或纯白闪烁 -->
+    <style name="Theme.IMGZIP" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FFF2F0F5</item>
+    </style>
+</resources>

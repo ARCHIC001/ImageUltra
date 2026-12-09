@@ -1,0 +1,73 @@
+<mxfile host="Electron" agent="academic-figures-drawer">
+  <diagram id="fig-overview" name="IMGZIP Overview">
+    <mxGraphModel dx="1735" dy="1500" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1718" pageHeight="660" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="s1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=2;fontSize=14;verticalAlign=middle;" value="&lt;b&gt;系统相册 · 读取权限&lt;/b&gt;&lt;br&gt;MediaStore 资源&lt;br&gt;读权限: READ_MEDIA_IMAGES&lt;br&gt;部分授权: Android 14" vertex="1">
+          <mxGeometry height="150" width="265" x="40" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#EAF0F6;strokeColor=#63758A;strokeWidth=2;fontSize=14;verticalAlign=middle;" value="&lt;b&gt;相册与照片归集&lt;/b&gt;&lt;br&gt;按 BUCKET_ID 聚合&lt;br&gt;元数据: 尺寸/大小/时间&lt;br&gt;DATE_TAKEN 排序 · 识别副本" vertex="1">
+          <mxGeometry height="150" width="265" x="321" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontSize=14;verticalAlign=middle;" value="&lt;b&gt;筛选与选择&lt;/b&gt;&lt;br&gt;日期 · 大小档 · 尺寸档&lt;br&gt;压缩状态筛选&lt;br&gt;实时统计 X 张 · 共 Y" vertex="1">
+          <mxGeometry height="150" width="265" x="602" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#EAF0F6;strokeColor=#63758A;strokeWidth=2;fontSize=14;verticalAlign=middle;" value="&lt;b&gt;压缩设置&lt;/b&gt;&lt;br&gt;算法: WebP / JPEG / 快速&lt;br&gt;尺寸档 · 质量 60–95&lt;br&gt;保存方式: 覆盖 / 副本" vertex="1">
+          <mxGeometry height="150" width="265" x="883" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#F1D7D4;strokeColor=#B44948;strokeWidth=3;fontSize=15;verticalAlign=middle;" value="&lt;b&gt;● 压缩引擎  (核心)&lt;/b&gt;&lt;br&gt;真实编码采样体积预估&lt;br&gt;EXIF 全量保真回写&lt;br&gt;原位/同相册时间戳保真" vertex="1">
+          <mxGeometry height="150" width="265" x="1164" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#EDE9F4;strokeColor=#7B6A9A;strokeWidth=2;fontSize=14;verticalAlign=middle;" value="&lt;b&gt;落盘 MediaWriter&lt;/b&gt;&lt;br&gt;覆盖: createWriteRequest&lt;br&gt;截断+通道写 · 元数据刷新&lt;br&gt;副本: 同相册 _compressed" vertex="1">
+          <mxGeometry height="150" width="265" x="1445" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s7" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#E5F1E3;strokeColor=#5A8A55;strokeWidth=2;fontSize=15;verticalAlign=middle;" value="&lt;b&gt;输出 · 原相册 · EXIF 完整 · 相册即时刷新&lt;/b&gt;&lt;br&gt;" vertex="1">
+          <mxGeometry height="50" width="546" x="1164" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="s1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s2" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="s2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s3" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="s3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s4" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="s4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s5" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="s5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s6" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="s6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeWidth=2;strokeColor=#263238;fontFamily=Helvetica;fontSize=12;fontColor=#263238;" target="s7" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="an1" parent="1" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;overflow=visible;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=14;fontColor=#3a3a3a;" value="&lt;i&gt;(H, W, 3) 位图 · JPEG / WebP&lt;/i&gt;" vertex="1">
+          <mxGeometry height="30" width="360" x="50" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="an2" parent="1" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;overflow=visible;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=13;fontColor=#B44948;" value="&lt;i&gt;(H, W, 3) → (H′, W′, 3)&lt;/i&gt;" vertex="1">
+          <mxGeometry height="28" width="380" x="1170" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="leg" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=none;strokeColor=#9aa0a6;strokeWidth=1.5;dashed=1;dashPattern=6 6;verticalAlign=top;align=left;fontSize=16;" value="&lt;b&gt;图例 Legend&lt;/b&gt;" vertex="1">
+          <mxGeometry height="250" width="760" x="36" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_in" parent="leg" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#E8F2F5;strokeColor=#58727D;strokeWidth=2;fontSize=14;align=left;spacingLeft=12;" value="系统输入 / 相册数据源" vertex="1">
+          <mxGeometry height="38" width="700" x="66" y="410" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_std" parent="leg" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#EAF0F6;strokeColor=#63758A;strokeWidth=2;fontSize=14;align=left;spacingLeft=12;" value="已有标准组件 (MediaStore · BitmapFactory · ExifInterface)" vertex="1">
+          <mxGeometry height="38" width="700" x="66" y="460" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_tr" parent="leg" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#EDE9F4;strokeColor=#7B6A9A;strokeWidth=2;fontSize=14;align=left;spacingLeft=12;" value="数据整理 / 写盘" vertex="1">
+          <mxGeometry height="38" width="700" x="66" y="510" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_out" parent="leg" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#E5F1E3;strokeColor=#5A8A55;strokeWidth=2;fontSize=14;align=left;spacingLeft=12;" value="决策 / 输出结果" vertex="1">
+          <mxGeometry height="38" width="700" x="66" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_contrib" parent="leg" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fontFamily=Helvetica;fillColor=#F1D7D4;strokeColor=#B44948;strokeWidth=2;fontSize=14;align=left;spacingLeft=12;" value="● 本工程原创 (Proposed)" vertex="1">
+          <mxGeometry height="38" width="700" x="66" y="610" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
