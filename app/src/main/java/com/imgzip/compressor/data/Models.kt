@@ -181,3 +181,51 @@ sealed interface CompressUiState {
     data class Running(val done: Int, val total: Int) : CompressUiState
     data class Done(val success: Int, val failed: Int, val savedBytes: Long) : CompressUiState
 }
+
+/* ---------------- 批量时间检测与还原 ---------------- */
+
+enum class TimeRestoreScope(val label: String, val desc: String) {
+    PROCESSED_ONLY("仅已处理图片", "精准检测 *_compressed(_hdr) 副本的 EXIF 与系统时间一致性"),
+    ALL_WITH_EXIF("全量 EXIF 异常检测", "检查所有含拍摄时间照片的 ModifyDate 改写与排序偏差"),
+}
+
+data class TimeAuditItem(
+    val photo: PhotoItem,
+    val targetMillis: Long,
+    val targetExifDateTime: String,
+    val targetOffset: String,
+    val targetSubSec: String?,
+    val currentExifDateTime: String?,
+    val currentDiskMtimeMillis: Long,
+    val currentMediaTakenMillis: Long,
+    val currentMediaModSec: Long,
+    val needsExifFix: Boolean,
+    val needsPhysicalFix: Boolean,
+    val needsMediaStoreFix: Boolean,
+    val fromSiblingOriginal: Boolean = false,
+) {
+    val needsAnyFix: Boolean
+        get() = needsExifFix || needsPhysicalFix || needsMediaStoreFix
+}
+
+data class TimeScanSummary(
+    val totalCandidates: Int = 0,
+    val cleanCount: Int = 0,
+    val noOriginalExifCount: Int = 0,
+    val exifMismatchCount: Int = 0,
+    val physicalMismatchCount: Int = 0,
+    val mediaStoreMismatchCount: Int = 0,
+    val issueItems: List<TimeAuditItem> = emptyList(),
+)
+
+sealed interface TimeScanUiState {
+    data object Idle : TimeScanUiState
+    data class Scanning(val done: Int, val total: Int, val issuesFound: Int) : TimeScanUiState
+    data class Ready(val summary: TimeScanSummary) : TimeScanUiState
+}
+
+sealed interface TimeRestoreUiState {
+    data object Idle : TimeRestoreUiState
+    data class Running(val done: Int, val total: Int) : TimeRestoreUiState
+    data class Done(val success: Int, val failed: Int) : TimeRestoreUiState
+}

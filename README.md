@@ -2,7 +2,7 @@
 
 按相册进行高质量图片压缩重组与端侧 **AI Ultra HDR** 导出的 Android 应用。基于 **Kotlin + Jetpack Compose** 构建，采用 **Iris Keepsake** 视觉体系（源自 [`DESIGN.md`](DESIGN.md) / [komako-workshop/stringers](https://github.com/komako-workshop/stringers)）与 60fps 物理动效，全离线运行、完整保留 EXIF。
 
-> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.2.0`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
+> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.3.0`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
 
 ---
 
@@ -16,6 +16,7 @@
   - **摄影算法（极速通道）**：纯 Kotlin 高光感知曲线 + 区域显著性抑制 + YCbCr 肤色保护 + 导向滤波 + `P99` 动态峰值自适应，暗部零泛灰。
   - **ISO 21496-1 MPF 容器 + 无损 EXIF 拼回**：通过 `JpegMpfPatcher` 沿 `APP2 "MPF\0"`（`0xB002`）拆分主图与单通道 `ALPHA_8` Gainmap 副图，对主图单独写回 110+ EXIF 标签后重算 `Entry-1 DataOffset` 拼回，防止 `ExifInterface.saveAttributes()` 破坏尾部 Gainmap。
   - **全链路 HDR 激发**：`AndroidManifest.xml` 与 `MainActivity` 启用 `COLOR_MODE_HDR`，系统相册与 App 均可正确激发高光。
+- **批量时间还原 + 后台保活**：独立页检测已处理图片（或全库）EXIF / 物理 mtime / MediaStore 三层时间偏差，一键还原至 EXIF 最原始时间并消除 ModifyDate 偏差；压缩与还原通过前台服务 + WakeLock 在切桌面/息屏时持续运行。
 - **精细相册筛选与时间全无痕落盘**
   - 筛选器支持日期区间、文件体积（不大于 / 不小于 / 双端区间）、图片尺寸（长边 / 短边，覆盖 `1440` ～ `5300` / `6000` / `7680` 等精细档位）与压缩状态（全部 / 已压缩 / 未压缩），并在“已压缩”视图提供长按蓄力一键删除原图去重。
   - 三种压缩算法：极致质量（WebP）/ 均衡（JPEG）/ 高效快速（JPEG 快编码）；长边/短边目标尺寸新增 `5300`、`6000`、`7680` 档位；开启 Ultra HDR 时自动封装为 ISO 21496-1 JPEG MPF 容器。
@@ -35,7 +36,8 @@ app/src/main/
     ├── AppViewModel.kt                 # 全局状态与批量压缩/去重流程编排
     ├── data/
     │   ├── Models.kt                   # 相册/照片/筛选器/压缩与 HdrMode 模型
-    │   ├── TimePreserve.kt             # 三层时间无痕同步（EXIF + 物理 mtime/atime + MediaScanner）
+    │   ├── TimePreserve.kt             # 三层时间无痕同步 + 时间异常体检（EXIF + mtime/atime + MediaScanner）
+    │   ├── BatchWorkRunner.kt          # 进程级批量压缩/时间还原调度器（后台保活）
     │   ├── MediaRepository.kt          # MediaStore 相册聚合、照片查询与副本识别
     │   ├── CompressionEngine.kt        # 解码/缩放/WebP·JPEG·UltraHDR 编码 + 预估采样
     │   ├── MediaWriter.kt              # 覆盖原图 / 同相册 _compressed(_hdr) 副本写入
@@ -54,7 +56,9 @@ app/src/main/
     │       ├── AlbumScreen.kt          # 3 列照片网格 + 时间轴滑块 + 白色胶囊与鸢尾紫悬浮圆钮
     │       ├── FilterSheet.kt          # 34dp 纯白筛选抽屉
     │       ├── CompressScreen.kt       # 压缩与 Ultra HDR 参数设置页
+    │       ├── TimeRestoreScreen.kt    # 独立批量时间检测与还原页
     │       └── ProgressUi.kt           # 确认弹窗 + 同心波纹进度完成弹窗
+    ├── service/BatchKeepAliveService.kt # 前台服务 + WakeLock 后台保活
     └── util/Formats.kt                 # 字节与本地自然日格式化工具
 ```
 

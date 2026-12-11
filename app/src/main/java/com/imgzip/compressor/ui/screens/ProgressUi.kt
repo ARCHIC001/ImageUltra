@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.imgzip.compressor.data.CompressSettings
 import com.imgzip.compressor.data.CompressUiState
 import com.imgzip.compressor.data.CompressionEngine
+import com.imgzip.compressor.data.TimeRestoreUiState
 import com.imgzip.compressor.ui.components.KeepsakeBlurScaleDialog
 import com.imgzip.compressor.ui.components.KeepsakeHairline
 import com.imgzip.compressor.ui.components.KeepsakeIrisButton
@@ -252,7 +253,137 @@ fun CompressionProgressDialog(state: CompressUiState, onConfirm: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "处理中，请勿关闭应用",
+                            text = "后台保活运行中，切桌面或息屏可继续",
+                            style = KeepsakeTheme.type.note,
+                            color = c.grey,
+                        )
+                    }
+                } else {
+                    KeepsakeIrisButton(
+                        label = "完成",
+                        onClick = onConfirm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 批量时间还原进度与完成弹窗（同款 Iris Keepsake 光晕波纹进度球 + 后台保活提示） */
+@Composable
+fun TimeRestoreProgressDialog(state: TimeRestoreUiState, onConfirm: () -> Unit) {
+    val c = KeepsakeTheme.colors
+    val running = state is TimeRestoreUiState.Running
+    val runningState = state as? TimeRestoreUiState.Running
+    val doneState = state as? TimeRestoreUiState.Done
+    val progress = runningState?.let { it.done.toFloat() / it.total.coerceAtLeast(1) } ?: 1f
+    val animBar by animateFloatAsState(
+        targetValue = progress.coerceIn(0.03f, 1f),
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "restoreBarProg",
+    )
+
+    KeepsakeBlurScaleDialog(
+        onDismissRequest = {},
+        dismissible = false,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            KeepsakeProgressOrb(
+                running = running,
+                progress = progress,
+                orbSize = 128.dp,
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .height(6.dp)
+                    .clip(KeepsakeRadii.Full)
+                    .background(c.chip)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (running) animBar else 1f)
+                        .fillMaxHeight()
+                        .clip(KeepsakeRadii.Full)
+                        .background(c.paleIris)
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+                if (runningState != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("正在还原 ", style = KeepsakeTheme.type.cardTitle, color = c.ink)
+                        RollingNumberText(
+                            text = "${runningState.done}/${runningState.total}",
+                            style = KeepsakeTheme.type.cardTitle,
+                            color = c.ink,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "时间还原完成",
+                        style = KeepsakeTheme.type.groupHead,
+                        color = c.ink,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            AnimatedContent(
+                targetState = running,
+                transitionSpec = {
+                    (fadeIn(tween(220)) togetherWith fadeOut(tween(150))).using(null)
+                },
+                label = "keepsakeRestoreSummary",
+            ) { isRunning ->
+                Text(
+                    text = if (isRunning) {
+                        "正在校准 EXIF、物理 mtime 与媒体库时间索引"
+                    } else {
+                        "成功 ${doneState?.success ?: 0} 张 · 失败 ${doneState?.failed ?: 0} 张 · 排序已与原时间对齐"
+                    },
+                    style = KeepsakeTheme.type.note,
+                    color = c.grey,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp),
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            AnimatedContent(
+                targetState = running,
+                transitionSpec = {
+                    (fadeIn(tween(220)) togetherWith fadeOut(tween(150))).using(null)
+                },
+                label = "keepsakeRestoreAction",
+            ) { isRunning ->
+                if (isRunning) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(KeepsakeRadii.Full)
+                            .background(c.chip),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "后台保活运行中，切桌面或息屏可继续",
                             style = KeepsakeTheme.type.note,
                             color = c.grey,
                         )

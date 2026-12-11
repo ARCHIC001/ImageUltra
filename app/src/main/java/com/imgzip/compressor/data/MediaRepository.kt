@@ -16,13 +16,19 @@ import kotlinx.coroutines.withContext
 /** 访问系统媒体库（MediaStore）的唯一入口：相册聚合、照片查询、权限判断 */
 object MediaRepository {
 
+    val COMPRESSED_COPY_REGEX = Regex("""^(.*)_compressed(?:_hdr)?\.[^.]+$""")
+
     fun requiredPermissions(): Array<String> = when {
-        // Android 14+：同时申请完整与“仅部分照片”授权，用户选“选择照片”也能用
+        // Android 14+：同时申请完整与“仅部分照片”授权，以及后台进度通知权限
         Build.VERSION.SDK_INT >= 34 -> arrayOf(
             Manifest.permission.READ_MEDIA_IMAGES,
             Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            Manifest.permission.POST_NOTIFICATIONS,
         )
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.POST_NOTIFICATIONS,
+        )
         Build.VERSION.SDK_INT >= 30 -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         else -> arrayOf(
             Manifest.permission.READ_EXTERNAL_STORAGE,
@@ -103,10 +109,59 @@ object MediaRepository {
             }
         }
 
-    private suspend fun loadAlbumItemsUnsafe(ctx: Context, bucketId: Long): List<PhotoItem> {
+    /**
+     * 为“批量时间还原”加载待检测照片列表与同目录未压缩原图索引：
+     * - [bucketId] 为 null 时扫描全设备相册；否则仅扫描指定相册
+     * - [processedOnly] 为 true 时仅返回 `*_compressed(_hdr)` 处理过的照片；否则返回全部非受保护图片
+     */
+    suspend fun loadTimeRestoreCandidates(
+        ctx: Context,
+        bucketId: Long?,
+        processedOnly: Boolean,
+    ): Pair<List<PhotoItem>, Map<Pair<Long, String>, PhotoItem>> = withContext(Dispatchers.IO) {
+        try {
+            val all = if (bucketId != null) {
+                queryPhotosUnsafe(
+                    ctx = ctx,
+                    selection = "${MediaStore.Images.Media.BUCKET_ID} = ?",
+                    selectionArgs = arrayOf(bucketId.toString()),
+                    fixedBucketId = bucketId,
+                )
+            } else {
+                queryPhotosUnsafe(ctx = ctx, selection = null, selectionArgs = null, fixedBucketId = null)
+            }
+            val siblingOriginals = HashMap<Pair<Long, String>, PhotoItem>()
+            for (p in all) {
+                if (!p.isCompressedCopy) {
+                    val base = p.name.substringBeforeLast('.')
+                    siblingOriginals.putIfAbsent(p.bucketId to base, p)
+                }
+            }
+            val candidates = if (processedOnly) all.filter { it.isCompressedCopy } else all
+            candidates to siblingOriginals
+        } catch (_: Exception) {
+            emptyList<PhotoItem>() to emptyMap()
+        }
+    }
+
+    private fun loadAlbumItemsUnsafe(ctx: Context, bucketId: Long): List<PhotoItem> =
+        queryPhotosUnsafe(
+            ctx = ctx,
+            selection = "${MediaStore.Images.Media.BUCKET_ID} = ?",
+            selectionArgs = arrayOf(bucketId.toString()),
+            fixedBucketId = bucketId,
+        )
+
+    private fun queryPhotosUnsafe(
+        ctx: Context,
+        selection: String?,
+        selectionArgs: Array<String>?,
+        fixedBucketId: Long?,
+    ): List<PhotoItem> {
             val isModern = Build.VERSION.SDK_INT >= 29
             val projection = buildList {
                 add(MediaStore.Images.Media._ID)
+                if (fixedBucketId == null) add(MediaStore.Images.Media.BUCKET_ID)
                 add(MediaStore.Images.Media.DISPLAY_NAME)
                 add(MediaStore.Images.Media.DATE_TAKEN)
                 add(MediaStore.Images.Media.DATE_ADDED)
@@ -129,11 +184,12 @@ object MediaRepository {
             ctx.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
-                "${MediaStore.Images.Media.BUCKET_ID} = ?",
-                arrayOf(bucketId.toString()),
+                selection,
+                selectionArgs,
                 MediaStore.Images.Media.DATE_ADDED + " DESC"
             )?.use { c ->
                 val iId = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val iBucket = if (fixedBucketId == null) c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID) else -1
                 val iName = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 val iDateTaken = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
                 val iDateAdded = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
@@ -149,6 +205,7 @@ object MediaRepository {
 
                 while (c.moveToNext()) {
                     val id = c.getLong(iId)
+                    val bId = fixedBucketId ?: c.getLong(iBucket)
                     val uri = imageUri(id)
                     val dataPath = if (!isModern) c.getString(iPath) else null
                     var size = if (isModern) c.getLong(iSize) else 0L
@@ -173,7 +230,7 @@ object MediaRepository {
                     }
                     list += PhotoItem(
                         id = id,
-                        bucketId = bucketId,
+                        bucketId = bId,
                         name = c.getString(iName) ?: "IMG_$id",
                         size = size,
                         width = w,
@@ -189,13 +246,15 @@ object MediaRepository {
                 }
             }
             // 识别压缩副本（*_compressed.ext / *_compressed_hdr.ext）并标记“已有压缩副本”的原图
-            val copyPattern = Regex("""^(.*)_compressed(?:_hdr)?\.[^.]+$""")
-            val copyBases = list.mapNotNull { copyPattern.find(it.name)?.groupValues?.get(1) }.toSet()
+            val copyBases = list.mapNotNull { p ->
+                COMPRESSED_COPY_REGEX.find(p.name)?.groupValues?.get(1)?.let { p.bucketId to it }
+            }.toSet()
             return list.map { item ->
-                val isCopy = copyPattern.matches(item.name)
+                val isCopy = COMPRESSED_COPY_REGEX.matches(item.name)
+                val baseKey = item.bucketId to item.name.substringBeforeLast('.')
                 item.copy(
                     isCompressedCopy = isCopy,
-                    hasCompressedCopy = !isCopy && item.name.substringBeforeLast('.') in copyBases,
+                    hasCompressedCopy = !isCopy && baseKey in copyBases,
                 )
             }
                 // 关键：统一按拍摄时间（DATE_TAKEN，无 EXIF 时回退到导入时间）降序排列，

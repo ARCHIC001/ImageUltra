@@ -24,6 +24,7 @@ import com.imgzip.compressor.ui.components.KeepsakeGround
 import com.imgzip.compressor.ui.screens.AlbumListScreen
 import com.imgzip.compressor.ui.screens.AlbumScreen
 import com.imgzip.compressor.ui.screens.CompressScreen
+import com.imgzip.compressor.ui.screens.TimeRestoreScreen
 
 /** 根路由：相册总览 → 相册选择 → 压缩设置（Iris Keepsake 柔滑方向转场） */
 @Composable
@@ -34,22 +35,23 @@ fun AppRoot(
 ) {
     val album by vm.currentAlbum.collectAsState()
     val inCompress by vm.inCompress.collectAsState()
+    val inTimeRestore by vm.inTimeRestore.collectAsState()
 
     var granted by remember { mutableStateOf(MediaRepository.hasReadPermission(vm.appContext())) }
 
-    // 系统返回键 / 侧滑返回：压缩设置 → 相册详情 → 相册总览 → 退出
-    BackHandler(enabled = album != null) {
-        if (inCompress) {
-            vm.closeCompress()
-        } else {
-            vm.closeAlbum()
+    // 系统返回键 / 侧滑返回：时间还原 → 压缩设置 → 相册详情 → 相册总览 → 退出
+    BackHandler(enabled = album != null || inTimeRestore) {
+        when {
+            inTimeRestore -> vm.closeTimeRestore()
+            inCompress -> vm.closeCompress()
+            else -> vm.closeAlbum()
         }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val ok = result.values.any { it }
+    ) { _ ->
+        val ok = MediaRepository.hasReadPermission(vm.appContext())
         granted = ok
         if (ok) vm.onPermissionGranted()
     }
@@ -63,6 +65,7 @@ fun AppRoot(
     }
 
     val page = when {
+        inTimeRestore -> 3
         inCompress && album != null -> 2
         album != null -> 1
         else -> 0
@@ -86,6 +89,7 @@ fun AppRoot(
             label = "keepsakeRoute",
         ) { p ->
             when (p) {
+                3 -> TimeRestoreScreen(vm)
                 2 -> CompressScreen(vm)
                 1 -> AlbumScreen(vm, granted) {
                     permissionLauncher.launch(MediaRepository.requiredPermissions())

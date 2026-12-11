@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -53,6 +55,7 @@ import com.imgzip.compressor.AppViewModel
 import com.imgzip.compressor.data.Album
 import com.imgzip.compressor.ui.components.KeepsakeCard
 import com.imgzip.compressor.ui.components.KeepsakeControlCapsule
+import com.imgzip.compressor.ui.components.KeepsakeControlCircle
 import com.imgzip.compressor.ui.components.KeepsakeGround
 import com.imgzip.compressor.ui.components.KeepsakeIrisButton
 import com.imgzip.compressor.ui.components.KeepsakeSectionLabel
@@ -118,6 +121,12 @@ fun AlbumListScreen(
                             maxLines = 1,
                         )
                     }
+                    KeepsakeControlCircle(
+                        icon = Icons.Rounded.History,
+                        contentDescription = "批量时间还原",
+                        onClick = { vm.openTimeRestore(album = null) },
+                    )
+                    Spacer(Modifier.width(6.dp))
                     KeepsakeControlCapsule {
                         Box(
                             modifier = Modifier
@@ -183,6 +192,62 @@ fun AlbumListScreen(
                     ),
                     isLoading = loading,
                 )
+            }
+
+            /* —— 独立工具入口：批量时间检测与还原 —— */
+            if (granted) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "timeRestoreEntry") {
+                    KeepsakeCard(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.openTimeRestore(album = null)
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(KeepsakeRadii.Full)
+                                    .background(c.chip),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = c.hueIris,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "批量时间还原",
+                                    style = KeepsakeTheme.type.cardTitle,
+                                    color = c.ink,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "检测已处理图片并还原至 EXIF 最原始时间，修正相册排序",
+                                    style = KeepsakeTheme.type.note,
+                                    color = c.grey,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = c.faint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             /* —— 未授权提示卡片（内含本屏唯一鸢尾紫按钮） —— */

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Tune
@@ -264,6 +265,12 @@ fun AlbumScreen(
                     )
                     Spacer(Modifier.width(4.dp))
                 }
+                KeepsakeControlCircle(
+                    icon = Icons.Rounded.History,
+                    contentDescription = "当前相册时间还原",
+                    onClick = { vm.openTimeRestore(album = a) },
+                )
+                Spacer(Modifier.width(4.dp))
                 KeepsakeControlCapsule(
                     modifier = Modifier.padding(end = 4.dp),
                 ) {

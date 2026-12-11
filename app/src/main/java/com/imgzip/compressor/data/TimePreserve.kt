@@ -207,6 +207,232 @@ object TimePreserve {
         return if (id == "Z") "+00:00" else id
     }
 
+    fun normalizeExifOffset(rawOffset: String?, millis: Long): String {
+        val trimmed = rawOffset?.trim().orEmpty()
+        return when {
+            trimmed.equals("Z", ignoreCase = true) -> "+00:00"
+            OFFSET_REGEX.matches(trimmed) -> trimmed
+            else -> formatExifOffset(millis)
+        }
+    }
+
+    private fun readExifAndStat(
+        ctx: Context,
+        uri: Uri,
+        fallbackPath: String?,
+    ): Pair<ExifSnapshot, Long> {
+        var exifOrigRaw: String? = null
+        var exifDigRaw: String? = null
+        var exifDtRaw: String? = null
+        var offOrig: String? = null
+        var offDig: String? = null
+        var offDt: String? = null
+        var subOrig: String? = null
+        var subDig: String? = null
+        var subDt: String? = null
+        var diskMtimeMillis = 0L
+
+        if (uri.scheme == "file" && uri.path != null) {
+            val f = File(uri.path!!)
+            runCatching {
+                val exif = ExifInterface(f.absolutePath)
+                exifOrigRaw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                exifDigRaw = exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                exifDtRaw = exif.getAttribute(ExifInterface.TAG_DATETIME)?.trim()?.takeIf { it.isNotEmpty() }
+                offOrig = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                offDig = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                offDt = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME)?.trim()?.takeIf { it.isNotEmpty() }
+                subOrig = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                subDig = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                subDt = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            diskMtimeMillis = readPathMtimeMillis(f.absolutePath)
+        } else {
+            runCatching {
+                ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    runCatching {
+                        val exif = ExifInterface(pfd.fileDescriptor)
+                        exifOrigRaw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                        exifDigRaw = exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                        exifDtRaw = exif.getAttribute(ExifInterface.TAG_DATETIME)?.trim()?.takeIf { it.isNotEmpty() }
+                        offOrig = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                        offDig = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                        offDt = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME)?.trim()?.takeIf { it.isNotEmpty() }
+                        subOrig = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL)?.trim()?.takeIf { it.isNotEmpty() }
+                        subDig = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED)?.trim()?.takeIf { it.isNotEmpty() }
+                        subDt = exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME)?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    runCatching {
+                        val st = Os.fstat(pfd.fileDescriptor)
+                        diskMtimeMillis = if (Build.VERSION.SDK_INT >= 27) {
+                            st.st_mtim.tv_sec * 1000L + st.st_mtim.tv_nsec / 1_000_000L
+                        } else {
+                            st.st_mtime * 1000L
+                        }
+                    }
+                }
+            }
+            if (diskMtimeMillis <= 0L) {
+                val path = fallbackPath ?: queryMediaFilePath(ctx, uri)
+                if (!path.isNullOrBlank()) diskMtimeMillis = readPathMtimeMillis(path)
+            }
+        }
+        return ExifSnapshot(
+            origRaw = exifOrigRaw,
+            digRaw = exifDigRaw,
+            dtRaw = exifDtRaw,
+            offOrig = offOrig,
+            offDig = offDig,
+            offDt = offDt,
+            subOrig = subOrig,
+            subDig = subDig,
+            subDt = subDt,
+        ) to diskMtimeMillis
+    }
+
+    private fun readPathMtimeMillis(path: String): Long {
+        val stMillis = runCatching {
+            val st = Os.stat(path)
+            if (Build.VERSION.SDK_INT >= 27) {
+                st.st_mtim.tv_sec * 1000L + st.st_mtim.tv_nsec / 1_000_000L
+            } else {
+                st.st_mtime * 1000L
+            }
+        }.getOrDefault(0L)
+        return if (stMillis > 0L) stMillis else File(path).lastModified()
+    }
+
+    private data class ExifSnapshot(
+        val origRaw: String?,
+        val digRaw: String?,
+        val dtRaw: String?,
+        val offOrig: String?,
+        val offDig: String?,
+        val offDt: String?,
+        val subOrig: String?,
+        val subDig: String?,
+        val subDt: String?,
+    )
+
+    /**
+     * 查询 MediaStore 原始 DATE_TAKEN / DATE_MODIFIED 列值（不做任何兜底转换，供精准比对异常）。
+     */
+    fun queryRawMediaStoreTimes(ctx: Context, uri: Uri): Pair<Long, Long>? {
+        if (uri.scheme != "content") return null
+        return runCatching {
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_MODIFIED),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * 检测单张照片的三层时间一致性，返回包含修复方案的 [TimeAuditItem]。
+     * 若照片及同目录原图均无可用原始 EXIF 拍摄时间，返回 null（不凭空篡改时间戳）。
+     */
+    fun inspectTimeState(
+        ctx: Context,
+        photo: PhotoItem,
+        siblingOriginal: PhotoItem? = null,
+    ): TimeAuditItem? {
+        val (snap, diskMtimeMillis) = readExifAndStat(ctx, photo.uri, photo.dataPath)
+
+        // 按“最原始拍摄时间”优先级提取权威基准时间
+        var targetMillis: Long? = null
+        var targetExifStr: String? = null
+        var targetOffset: String? = null
+        var targetSubSec: String? = snap.subOrig ?: snap.subDig
+        var fromSibling = false
+
+        val origParsed = snap.origRaw?.let {
+            parseExifTimestampMillis(it, snap.offOrig ?: snap.offDig ?: snap.offDt, snap.subOrig)
+        }
+        val digParsed = snap.digRaw?.let {
+            parseExifTimestampMillis(it, snap.offDig ?: snap.offDt, snap.subDig)
+        }
+
+        when {
+            origParsed != null && origParsed > 0L -> {
+                targetMillis = origParsed
+                val off = normalizeExifOffset(snap.offOrig ?: snap.offDig ?: snap.offDt, origParsed)
+                targetOffset = off
+                targetExifStr = formatExifDateTime(origParsed, ZoneOffset.of(off))
+            }
+            digParsed != null && digParsed > 0L -> {
+                targetMillis = digParsed
+                val off = normalizeExifOffset(snap.offDig ?: snap.offDt, digParsed)
+                targetOffset = off
+                targetExifStr = formatExifDateTime(digParsed, ZoneOffset.of(off))
+            }
+            siblingOriginal != null -> {
+                val sibMeta = resolveSourceTime(
+                    ctx = ctx,
+                    uri = siblingOriginal.uri,
+                    fallbackDateTaken = siblingOriginal.dateTaken,
+                    fallbackModifiedSec = siblingOriginal.dateModified,
+                    fallbackAddedSec = siblingOriginal.dateAdded,
+                )
+                if (sibMeta.hasExifOriginal || sibMeta.baseMillis > 0L) {
+                    fromSibling = true
+                    targetMillis = sibMeta.baseMillis
+                    val off = normalizeExifOffset(
+                        sibMeta.offsetOriginal ?: sibMeta.offsetDigitized ?: sibMeta.offsetDateTime,
+                        sibMeta.baseMillis,
+                    )
+                    targetOffset = off
+                    targetExifStr = formatExifDateTime(sibMeta.baseMillis, ZoneOffset.of(off))
+                    targetSubSec = sibMeta.subSecOriginal
+                }
+            }
+        }
+
+        val resolvedMillis = targetMillis ?: return null
+        val resolvedExifStr = targetExifStr ?: return null
+        val resolvedOffset = targetOffset ?: formatExifOffset(resolvedMillis)
+        val resolvedSec = resolvedMillis / 1000L
+
+        val needsExifFix = snap.origRaw != resolvedExifStr ||
+            snap.digRaw != resolvedExifStr ||
+            snap.dtRaw != resolvedExifStr ||
+            normalizeExifOffset(snap.offOrig, resolvedMillis) != resolvedOffset ||
+            snap.offOrig != resolvedOffset ||
+            snap.offDig != resolvedOffset ||
+            snap.offDt != resolvedOffset ||
+            (!targetSubSec.isNullOrEmpty() && (snap.subDig != targetSubSec || snap.subDt != targetSubSec))
+
+        val needsPhysicalFix = diskMtimeMillis > 0L && kotlin.math.abs(diskMtimeMillis - resolvedMillis) > 2000L
+
+        val rawMs = queryRawMediaStoreTimes(ctx, photo.uri)
+        val currentTaken = rawMs?.first ?: photo.dateTaken
+        val currentModSec = rawMs?.second ?: photo.dateModified
+        val needsMediaStoreFix = rawMs != null && (
+            currentTaken <= 0L || kotlin.math.abs(currentTaken - resolvedMillis) > 2000L ||
+                currentModSec <= 0L || kotlin.math.abs(currentModSec - resolvedSec) > 2L
+            )
+
+        return TimeAuditItem(
+            photo = photo,
+            targetMillis = resolvedMillis,
+            targetExifDateTime = resolvedExifStr,
+            targetOffset = resolvedOffset,
+            targetSubSec = targetSubSec,
+            currentExifDateTime = snap.dtRaw ?: snap.origRaw,
+            currentDiskMtimeMillis = diskMtimeMillis,
+            currentMediaTakenMillis = currentTaken,
+            currentMediaModSec = currentModSec,
+            needsExifFix = needsExifFix,
+            needsPhysicalFix = needsPhysicalFix,
+            needsMediaStoreFix = needsMediaStoreFix,
+            fromSiblingOriginal = fromSibling,
+        )
+    }
+
     /**
      * 强制将目标文件磁盘物理时间戳（mtime 与 atime）对齐到 [millis]。
      * 必须在文件流关闭（Close/Flush）之后调用。

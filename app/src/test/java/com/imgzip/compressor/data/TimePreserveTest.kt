@@ -63,4 +63,13 @@ class TimePreserveTest {
         assertEquals(2560, CompressSettings.LONG_TIERS[defaults.dimTier])
         assertEquals(2560, CompressSettings.SHORT_TIERS[defaults.dimTierShort])
     }
+
+    @Test
+    fun normalizeExifOffset_handlesUtcOffsetsAndFallbacks() {
+        val sampleMillis = 1623720645000L
+        assertEquals("+00:00", TimePreserve.normalizeExifOffset("Z", sampleMillis))
+        assertEquals("+09:00", TimePreserve.normalizeExifOffset("+09:00", sampleMillis))
+        val fallback = TimePreserve.normalizeExifOffset(null, sampleMillis)
+        assertTrue("Expected valid ±HH:MM offset, got $fallback", Regex("""^[+-]\d{2}:\d{2}$""").matches(fallback))
+    }
 }

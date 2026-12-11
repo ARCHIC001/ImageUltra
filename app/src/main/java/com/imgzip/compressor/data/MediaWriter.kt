@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import androidx.exifinterface.media.ExifInterface
+import com.imgzip.compressor.data.hdr.UltraHdrWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -160,6 +162,97 @@ object MediaWriter {
             syncMediaStoreTimestamps(ctx, uri, baseMillis, baseSec)
             TimePreserve.applyFileTimestamps(targetPath, baseMillis)
             return uri
+        }
+    }
+
+    /**
+     * 批量时间还原（三层对齐）：
+     * 1) 若 EXIF 存在缺失或 ModifyDate/DateTime 被改写、或缺少 OffsetTime，无损写回最原始 EXIF 时间（Ultra HDR 自动走 MPF 安全补丁）
+     * 2) 写完闭流后强制对齐物理文件 mtime/atime
+     * 3) 主动触发 MediaScannerConnection.scanFile 并同步 MediaStore DATE_TAKEN / DATE_MODIFIED / DATE_ADDED
+     */
+    suspend fun restoreTimestamps(ctx: Context, audit: TimeAuditItem): Boolean {
+        val photo = audit.photo
+        val resolver = ctx.contentResolver
+        val baseMillis = audit.targetMillis
+        val baseSec = (baseMillis / 1000L).coerceAtLeast(0L)
+        if (baseMillis <= 0L) return false
+
+        return try {
+            val writableExt = when {
+                photo.mimeType.equals("image/jpeg", ignoreCase = true) ||
+                    photo.mimeType.equals("image/jpg", ignoreCase = true) -> ".jpg"
+                photo.mimeType.equals("image/webp", ignoreCase = true) -> ".webp"
+                photo.mimeType.equals("image/png", ignoreCase = true) -> ".png"
+                else -> null
+            }
+            if (audit.needsExifFix && writableExt != null) {
+                val tmp = File.createTempFile("restore_exif_", writableExt, ctx.cacheDir)
+                try {
+                    val copied = resolver.openInputStream(photo.uri)?.use { input ->
+                        FileOutputStream(tmp).use { output ->
+                            input.copyTo(output)
+                            output.flush()
+                        }
+                        true
+                    } ?: false
+                    if (copied) {
+                        val writeExifBlock: (File) -> Unit = { targetFile ->
+                            val exif = ExifInterface(targetFile.absolutePath)
+                            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, audit.targetExifDateTime)
+                            exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, audit.targetExifDateTime)
+                            // 彻底消除其他修改时间：ModifyDate/DateTime 统一对齐到最原始 EXIF 时间
+                            exif.setAttribute(ExifInterface.TAG_DATETIME, audit.targetExifDateTime)
+                            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, audit.targetOffset)
+                            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, audit.targetOffset)
+                            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, audit.targetOffset)
+                            val sub = audit.targetSubSec?.takeIf { it.isNotBlank() }
+                            if (sub != null) {
+                                exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, sub)
+                                exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, sub)
+                                exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME, sub)
+                            }
+                            exif.saveAttributes()
+                        }
+
+                        val exifSaved = runCatching {
+                            if (writableExt == ".jpg") {
+                                UltraHdrWriter.patchExifPreservingGainmap(tmp, writeExifBlock)
+                            } else {
+                                writeExifBlock(tmp)
+                            }
+                            true
+                        }.getOrDefault(false)
+
+                        if (exifSaved) {
+                            val wroteBack = if (Build.VERSION.SDK_INT >= 30) {
+                                resolver.openFileDescriptor(photo.uri, "rw")?.use { pfd ->
+                                    writeFd(pfd, tmp)
+                                    true
+                                } ?: false
+                            } else {
+                                resolver.openOutputStream(photo.uri, "w")?.use { out ->
+                                    tmp.inputStream().use { it.copyTo(out) }
+                                    out.flush()
+                                    true
+                                } ?: false
+                            }
+                            if (!wroteBack) return false
+                        }
+                    }
+                } finally {
+                    tmp.delete()
+                }
+            }
+
+            val physicalPath = TimePreserve.queryMediaFilePath(ctx, photo.uri) ?: photo.dataPath
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
+            TimePreserve.scanFileAndAwait(ctx, physicalPath, photo.mimeType)
+            syncMediaStoreTimestamps(ctx, photo.uri, baseMillis, baseSec)
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

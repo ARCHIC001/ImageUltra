@@ -10,16 +10,18 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.imgzip.compressor.data.Album
-import com.imgzip.compressor.data.CompressAlgo
+import com.imgzip.compressor.data.BatchWorkRunner
 import com.imgzip.compressor.data.CompressSettings
 import com.imgzip.compressor.data.CompressUiState
 import com.imgzip.compressor.data.CompressionEngine
 import com.imgzip.compressor.data.FilterState
 import com.imgzip.compressor.data.MediaRepository
-import com.imgzip.compressor.data.MediaWriter
 import com.imgzip.compressor.data.PhotoItem
 import com.imgzip.compressor.data.SaveMode
 import com.imgzip.compressor.data.SelectionInfo
+import com.imgzip.compressor.data.TimeRestoreScope
+import com.imgzip.compressor.data.TimeRestoreUiState
+import com.imgzip.compressor.data.TimeScanUiState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,7 +33,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.math.max
 
 /** 全局应用状态与压缩流程编排 */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +44,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val currentAlbum: StateFlow<Album?> = _currentAlbum
     private val _inCompress = MutableStateFlow(false)
     val inCompress: StateFlow<Boolean> = _inCompress
+    private val _inTimeRestore = MutableStateFlow(false)
+    val inTimeRestore: StateFlow<Boolean> = _inTimeRestore
+    private val _timeRestoreAlbum = MutableStateFlow<Album?>(null)
+    val timeRestoreAlbum: StateFlow<Album?> = _timeRestoreAlbum
+    private val _timeRestoreScope = MutableStateFlow(TimeRestoreScope.PROCESSED_ONLY)
+    val timeRestoreScope: StateFlow<TimeRestoreScope> = _timeRestoreScope
+    private val _timeOnlyCurrentAlbum = MutableStateFlow(false)
+    val timeOnlyCurrentAlbum: StateFlow<Boolean> = _timeOnlyCurrentAlbum
 
     /* ---------- 相册 ---------- */
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
@@ -82,9 +91,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val estimateLoading: StateFlow<Boolean> = _estimateLoading
     private var estimateJob: Job? = null
 
-    /* ---------- 压缩流程 ---------- */
-    private val _compressUi = MutableStateFlow<CompressUiState>(CompressUiState.Idle)
-    val compressUi: StateFlow<CompressUiState> = _compressUi
+    /* ---------- 压缩与时间还原流程（由进程级 BatchWorkRunner 托管以支持后台保活） ---------- */
+    val compressUi: StateFlow<CompressUiState> = BatchWorkRunner.compressUi
+    val timeScanUi: StateFlow<TimeScanUiState> = BatchWorkRunner.timeScanUi
+    val timeRestoreUi: StateFlow<TimeRestoreUiState> = BatchWorkRunner.timeRestoreUi
 
     fun onPermissionGranted() = loadAlbums()
 
@@ -99,8 +109,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openAlbum(album: Album) {
         _currentAlbum.value = album
         _inCompress.value = false
+        _inTimeRestore.value = false
         _selectedIds.value = emptySet()
-        _compressUi.value = CompressUiState.Idle
+        BatchWorkRunner.setCompressUi(CompressUiState.Idle)
         viewModelScope.launch {
             _itemsLoading.value = true
             _items.value = MediaRepository.loadAlbumItems(appContext(), album.bucketId)
@@ -111,8 +122,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeAlbum() {
         _currentAlbum.value = null
         _inCompress.value = false
+        _inTimeRestore.value = false
         _selectedIds.value = emptySet()
-        _compressUi.value = CompressUiState.Idle
+        BatchWorkRunner.setCompressUi(CompressUiState.Idle)
+    }
+
+    /* ---------- 批量时间还原页 ---------- */
+    fun openTimeRestore(album: Album? = null) {
+        _timeRestoreAlbum.value = album
+        _timeOnlyCurrentAlbum.value = album != null
+        _inCompress.value = false
+        _inTimeRestore.value = true
+        scanTimeIssues()
+    }
+
+    fun closeTimeRestore() {
+        _inTimeRestore.value = false
+        BatchWorkRunner.resetTimeStates()
+    }
+
+    fun setTimeRestoreScope(scope: TimeRestoreScope) {
+        if (_timeRestoreScope.value == scope) return
+        _timeRestoreScope.value = scope
+        scanTimeIssues()
+    }
+
+    fun setTimeOnlyCurrentAlbum(onlyCurrent: Boolean) {
+        if (_timeOnlyCurrentAlbum.value == onlyCurrent) return
+        _timeOnlyCurrentAlbum.value = onlyCurrent
+        scanTimeIssues()
+    }
+
+    fun scanTimeIssues() {
+        val bucketId = if (_timeOnlyCurrentAlbum.value) _timeRestoreAlbum.value?.bucketId else null
+        val processedOnly = _timeRestoreScope.value == TimeRestoreScope.PROCESSED_ONLY
+        BatchWorkRunner.startTimeScan(appContext(), bucketId, processedOnly)
+    }
+
+    fun runTimeRestore() {
+        val ready = timeScanUi.value as? TimeScanUiState.Ready ?: return
+        val issues = ready.summary.issueItems
+        if (issues.isEmpty()) return
+        val bucketId = if (_timeOnlyCurrentAlbum.value) _timeRestoreAlbum.value?.bucketId else null
+        val processedOnly = _timeRestoreScope.value == TimeRestoreScope.PROCESSED_ONLY
+        viewModelScope.launch {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val granted = requestOverwriteConsent(issues.map { it.photo.uri })
+                if (!granted) return@launch
+            }
+            BatchWorkRunner.startTimeRestore(
+                ctx = appContext(),
+                issues = issues,
+                bucketId = bucketId,
+                processedOnly = processedOnly,
+            ) {
+                _currentAlbum.value?.let { album ->
+                    _items.value = MediaRepository.loadAlbumItems(appContext(), album.bucketId)
+                }
+                _albums.value = MediaRepository.loadAlbums(appContext())
+            }
+        }
+    }
+
+    fun finishTimeRestoreDialog() {
+        BatchWorkRunner.resetTimeRestoreDialog()
     }
 
     /* ---------- 筛选 ---------- */
@@ -147,7 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeCompress() {
         _inCompress.value = false
-        _compressUi.value = CompressUiState.Idle
+        BatchWorkRunner.setCompressUi(CompressUiState.Idle)
     }
 
     fun updateSettings(s: CompressSettings) {
@@ -185,15 +258,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (targets.isEmpty()) return
         val original = targets.sumOf { it.size }
         val est = _estimate.value
-        _compressUi.value = CompressUiState.Confirm(
-            count = targets.size,
-            originalBytes = original,
-            estTotal = if (est != null && est > 0) est * targets.size else (original * 0.6).toLong(),
+        BatchWorkRunner.setCompressUi(
+            CompressUiState.Confirm(
+                count = targets.size,
+                originalBytes = original,
+                estTotal = if (est != null && est > 0) est * targets.size else (original * 0.6).toLong(),
+            )
         )
     }
 
     fun dismissConfirm() {
-        _compressUi.value = CompressUiState.Idle
+        BatchWorkRunner.setCompressUi(CompressUiState.Idle)
     }
 
     fun runCompression() {
@@ -201,55 +276,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cfg = _settings.value
         val total = targets.size
         if (total == 0) {
-            _compressUi.value = CompressUiState.Idle
+            BatchWorkRunner.setCompressUi(CompressUiState.Idle)
             return
         }
         viewModelScope.launch {
-            // 覆盖原图在 API 30+ 需要系统授权弹窗
+            // 覆盖原图在 API 30+ 需要系统授权弹窗（在切后台前于前台提前拿齐授权）
             if (cfg.saveMode == SaveMode.OVERWRITE) {
                 val granted = requestOverwriteConsent(targets.map { it.uri })
                 if (!granted) {
-                    _compressUi.value = CompressUiState.Idle
+                    BatchWorkRunner.setCompressUi(CompressUiState.Idle)
                     return@launch
                 }
             }
-            _compressUi.value = CompressUiState.Running(0, total)
-            var success = 0
-            var failed = 0
-            var savedBytes = 0L
-            for ((index, item) in targets.withIndex()) {
-                try {
-                    val res = CompressionEngine.compressOne(
-                        ctx = appContext(),
-                        uri = item.uri,
-                        cfg = cfg,
-                        fallbackDateTaken = item.dateTaken,
-                        fallbackModifiedSec = item.dateModified,
-                        fallbackAddedSec = item.dateAdded,
-                    )
-                    val ok = if (cfg.saveMode == SaveMode.OVERWRITE) {
-                        MediaWriter.writeOverwrite(appContext(), item, res)
-                    } else {
-                        MediaWriter.writeCopy(appContext(), item, res) != null
-                    }
-                    res.tempFile.delete()
-                    if (ok) {
-                        success++
-                        savedBytes += max(0L, item.size - res.bytes)
-                    } else {
-                        failed++
-                    }
-                } catch (_: Exception) {
-                    failed++
+            BatchWorkRunner.startCompression(appContext(), targets, cfg) {
+                _currentAlbum.value?.let { album ->
+                    _items.value = MediaRepository.loadAlbumItems(appContext(), album.bucketId)
                 }
-                _compressUi.value = CompressUiState.Running(index + 1, total)
-            }
-            val final = CompressUiState.Done(success, failed, savedBytes)
-            _compressUi.value = final
-            // 保持 Done 状态：弹窗出现“确认”按钮，由用户点击后返回相册选择界面
-            // 体积已变化，立即刷新相册数据（副本/覆盖后的新体积）
-            _currentAlbum.value?.let { album ->
-                _items.value = MediaRepository.loadAlbumItems(appContext(), album.bucketId)
+                _albums.value = MediaRepository.loadAlbums(appContext())
             }
         }
     }
@@ -286,7 +329,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 压缩完成确认：关闭进度弹窗并返回相册选择界面（刷新相册列表） */
     fun finishCompression() {
         estimateJob?.cancel()
-        _compressUi.value = CompressUiState.Idle
+        BatchWorkRunner.setCompressUi(CompressUiState.Idle)
         _inCompress.value = false
         _currentAlbum.value = null
         _selectedIds.value = emptySet()
