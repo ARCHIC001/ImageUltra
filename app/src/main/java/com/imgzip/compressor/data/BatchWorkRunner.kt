@@ -138,7 +138,7 @@ object BatchWorkRunner {
 
     fun startTimeScan(
         ctx: Context,
-        bucketId: Long?,
+        bucketIds: Set<Long>?,
         processedOnly: Boolean,
     ) {
         val appCtx = ctx.applicationContext
@@ -147,7 +147,7 @@ object BatchWorkRunner {
             _timeScanUi.value = TimeScanUiState.Scanning(0, 0, 0)
             var startedForeground = false
             try {
-                val summary = runScanInternal(appCtx, bucketId, processedOnly) { done, total, issues ->
+                val summary = runScanInternal(appCtx, bucketIds, processedOnly) { done, total, issues ->
                     _timeScanUi.value = TimeScanUiState.Scanning(done, total, issues)
                     if (total > 40 && (done == 0 || done == total || done % 25 == 0)) {
                         startedForeground = true
@@ -175,7 +175,7 @@ object BatchWorkRunner {
     fun startTimeRestore(
         ctx: Context,
         issues: List<TimeAuditItem>,
-        bucketId: Long?,
+        bucketIds: Set<Long>?,
         processedOnly: Boolean,
         onFinishedRefresh: suspend () -> Unit,
     ) {
@@ -223,7 +223,7 @@ object BatchWorkRunner {
                 _timeRestoreUi.value = TimeRestoreUiState.Done(success, failed)
                 // 还原完成后立即复检，刷新最新一致状态与相册数据
                 val refreshed = runCatching {
-                    runScanInternal(appCtx, bucketId, processedOnly) { _, _, _ -> }
+                    runScanInternal(appCtx, bucketIds, processedOnly) { _, _, _ -> }
                 }.getOrNull()
                 if (refreshed != null) {
                     _timeScanUi.value = TimeScanUiState.Ready(refreshed)
@@ -242,13 +242,13 @@ object BatchWorkRunner {
 
     private suspend fun runScanInternal(
         ctx: Context,
-        bucketId: Long?,
+        bucketIds: Set<Long>?,
         processedOnly: Boolean,
         onProgress: (done: Int, total: Int, issuesFound: Int) -> Unit,
     ): TimeScanSummary {
         val (candidates, siblingOriginals) = MediaRepository.loadTimeRestoreCandidates(
             ctx = ctx,
-            bucketId = bucketId,
+            bucketIds = bucketIds,
             processedOnly = processedOnly,
         )
         val total = candidates.size

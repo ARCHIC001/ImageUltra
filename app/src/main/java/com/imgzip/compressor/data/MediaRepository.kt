@@ -111,21 +111,25 @@ object MediaRepository {
 
     /**
      * 为“批量时间还原”加载待检测照片列表与同目录未压缩原图索引：
-     * - [bucketId] 为 null 时扫描全设备相册；否则仅扫描指定相册
+     * - [bucketIds] 为 null 时扫描全设备相册；否则仅扫描指定相册集合
      * - [processedOnly] 为 true 时仅返回 `*_compressed(_hdr)` 处理过的照片；否则返回全部非受保护图片
      */
     suspend fun loadTimeRestoreCandidates(
         ctx: Context,
-        bucketId: Long?,
+        bucketIds: Set<Long>?,
         processedOnly: Boolean,
     ): Pair<List<PhotoItem>, Map<Pair<Long, String>, PhotoItem>> = withContext(Dispatchers.IO) {
         try {
-            val all = if (bucketId != null) {
+            if (bucketIds != null && bucketIds.isEmpty()) {
+                return@withContext emptyList<PhotoItem>() to emptyMap()
+            }
+            val all = if (bucketIds != null) {
+                val placeholders = bucketIds.joinToString(",") { "?" }
                 queryPhotosUnsafe(
                     ctx = ctx,
-                    selection = "${MediaStore.Images.Media.BUCKET_ID} = ?",
-                    selectionArgs = arrayOf(bucketId.toString()),
-                    fixedBucketId = bucketId,
+                    selection = "${MediaStore.Images.Media.BUCKET_ID} IN ($placeholders)",
+                    selectionArgs = bucketIds.map { it.toString() }.toTypedArray(),
+                    fixedBucketId = if (bucketIds.size == 1) bucketIds.first() else null,
                 )
             } else {
                 queryPhotosUnsafe(ctx = ctx, selection = null, selectionArgs = null, fixedBucketId = null)

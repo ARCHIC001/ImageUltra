@@ -350,7 +350,7 @@ class TimePreserveInstrumentedTest {
             // 2) 通过批量检测通道发现问题（PROCESSED_ONLY 只扫描 _compressed* 图片）
             val (candidates, siblings) = MediaRepository.loadTimeRestoreCandidates(
                 ctx = context,
-                bucketId = null,
+                bucketIds = null,
                 processedOnly = true,
             )
             val targetPhoto = candidates.firstOrNull { it.uri == insertedCopyUri }
@@ -405,7 +405,7 @@ class TimePreserveInstrumentedTest {
             // 5) 复检确认完全无异常
             val (afterCandidates, afterSiblings) = MediaRepository.loadTimeRestoreCandidates(
                 ctx = context,
-                bucketId = null,
+                bucketIds = null,
                 processedOnly = true,
             )
             val afterPhoto = afterCandidates.first { it.uri == insertedCopyUri }

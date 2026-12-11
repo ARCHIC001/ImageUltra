@@ -50,8 +50,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val timeRestoreAlbum: StateFlow<Album?> = _timeRestoreAlbum
     private val _timeRestoreScope = MutableStateFlow(TimeRestoreScope.PROCESSED_ONLY)
     val timeRestoreScope: StateFlow<TimeRestoreScope> = _timeRestoreScope
-    private val _timeOnlyCurrentAlbum = MutableStateFlow(false)
-    val timeOnlyCurrentAlbum: StateFlow<Boolean> = _timeOnlyCurrentAlbum
+    private val _timeAllAlbums = MutableStateFlow(true)
+    val timeAllAlbums: StateFlow<Boolean> = _timeAllAlbums
+    private val _timeSelectedBucketIds = MutableStateFlow<Set<Long>>(emptySet())
+    val timeSelectedBucketIds: StateFlow<Set<Long>> = _timeSelectedBucketIds
+    private val _timeScopeDirty = MutableStateFlow(false)
+    val timeScopeDirty: StateFlow<Boolean> = _timeScopeDirty
+    private val _selectedTimeIssueIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedTimeIssueIds: StateFlow<Set<Long>> = _selectedTimeIssueIds
 
     /* ---------- 相册 ---------- */
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
@@ -96,6 +102,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val timeScanUi: StateFlow<TimeScanUiState> = BatchWorkRunner.timeScanUi
     val timeRestoreUi: StateFlow<TimeRestoreUiState> = BatchWorkRunner.timeRestoreUi
 
+    init {
+        viewModelScope.launch {
+            timeScanUi.collect { state ->
+                if (state is TimeScanUiState.Ready) {
+                    _selectedTimeIssueIds.value = state.summary.issueItems.map { it.photo.id }.toSet()
+                }
+            }
+        }
+    }
+
     fun onPermissionGranted() = loadAlbums()
 
     fun loadAlbums() {
@@ -130,7 +146,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- 批量时间还原页 ---------- */
     fun openTimeRestore(album: Album? = null) {
         _timeRestoreAlbum.value = album
-        _timeOnlyCurrentAlbum.value = album != null
+        if (album != null) {
+            _timeAllAlbums.value = false
+            _timeSelectedBucketIds.value = setOf(album.bucketId)
+        } else {
+            _timeAllAlbums.value = true
+            _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
+        }
+        _timeScopeDirty.value = false
         _inCompress.value = false
         _inTimeRestore.value = true
         scanTimeIssues()
@@ -147,23 +170,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         scanTimeIssues()
     }
 
-    fun setTimeOnlyCurrentAlbum(onlyCurrent: Boolean) {
-        if (_timeOnlyCurrentAlbum.value == onlyCurrent) return
-        _timeOnlyCurrentAlbum.value = onlyCurrent
-        scanTimeIssues()
+    fun setTimeAllAlbums(all: Boolean) {
+        if (_timeAllAlbums.value == all) return
+        _timeAllAlbums.value = all
+        if (all) {
+            _timeScopeDirty.value = false
+            scanTimeIssues()
+        } else {
+            if (_timeSelectedBucketIds.value.isEmpty()) {
+                _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
+            }
+            _timeScopeDirty.value = true
+        }
     }
 
+    fun toggleTimeAlbum(bucketId: Long) {
+        _timeAllAlbums.value = false
+        _timeSelectedBucketIds.value = _timeSelectedBucketIds.value.let {
+            if (bucketId in it) it - bucketId else it + bucketId
+        }
+        _timeScopeDirty.value = true
+    }
+
+    fun selectAllTimeAlbums() {
+        _timeAllAlbums.value = false
+        _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
+        _timeScopeDirty.value = true
+    }
+
+    fun clearTimeAlbums() {
+        _timeAllAlbums.value = false
+        _timeSelectedBucketIds.value = emptySet()
+        _timeScopeDirty.value = true
+    }
+
+    fun toggleTimeIssue(photoId: Long) {
+        _selectedTimeIssueIds.value = _selectedTimeIssueIds.value.let {
+            if (photoId in it) it - photoId else it + photoId
+        }
+    }
+
+    fun toggleTimeIssueAlbum(bucketId: Long) {
+        val ready = timeScanUi.value as? TimeScanUiState.Ready ?: return
+        val albumPhotoIds = ready.summary.issueItems
+            .asSequence()
+            .filter { it.photo.bucketId == bucketId }
+            .map { it.photo.id }
+            .toSet()
+        if (albumPhotoIds.isEmpty()) return
+        val current = _selectedTimeIssueIds.value
+        val allSelected = albumPhotoIds.all { it in current }
+        _selectedTimeIssueIds.value = if (allSelected) current - albumPhotoIds else current + albumPhotoIds
+    }
+
+    fun selectAllTimeIssues() {
+        val ready = timeScanUi.value as? TimeScanUiState.Ready ?: return
+        _selectedTimeIssueIds.value = ready.summary.issueItems.map { it.photo.id }.toSet()
+    }
+
+    fun clearTimeIssues() {
+        _selectedTimeIssueIds.value = emptySet()
+    }
+
+    private fun currentTimeBucketIds(): Set<Long>? =
+        if (_timeAllAlbums.value) null else _timeSelectedBucketIds.value
+
     fun scanTimeIssues() {
-        val bucketId = if (_timeOnlyCurrentAlbum.value) _timeRestoreAlbum.value?.bucketId else null
+        val bucketIds = currentTimeBucketIds()
+        if (bucketIds != null && bucketIds.isEmpty()) return
+        _timeScopeDirty.value = false
         val processedOnly = _timeRestoreScope.value == TimeRestoreScope.PROCESSED_ONLY
-        BatchWorkRunner.startTimeScan(appContext(), bucketId, processedOnly)
+        BatchWorkRunner.startTimeScan(appContext(), bucketIds, processedOnly)
     }
 
     fun runTimeRestore() {
         val ready = timeScanUi.value as? TimeScanUiState.Ready ?: return
-        val issues = ready.summary.issueItems
+        val selectedIds = _selectedTimeIssueIds.value
+        val issues = ready.summary.issueItems.filter { it.photo.id in selectedIds }
         if (issues.isEmpty()) return
-        val bucketId = if (_timeOnlyCurrentAlbum.value) _timeRestoreAlbum.value?.bucketId else null
+        val bucketIds = currentTimeBucketIds()
         val processedOnly = _timeRestoreScope.value == TimeRestoreScope.PROCESSED_ONLY
         viewModelScope.launch {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -173,7 +258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             BatchWorkRunner.startTimeRestore(
                 ctx = appContext(),
                 issues = issues,
-                bucketId = bucketId,
+                bucketIds = bucketIds,
                 processedOnly = processedOnly,
             ) {
                 _currentAlbum.value?.let { album ->
