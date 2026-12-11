@@ -2,7 +2,7 @@
 
 按相册进行高质量图片压缩重组与端侧 **AI Ultra HDR** 导出的 Android 应用。基于 **Kotlin + Jetpack Compose** 构建，采用 **Iris Keepsake** 视觉体系（源自 [`DESIGN.md`](DESIGN.md) / [komako-workshop/stringers](https://github.com/komako-workshop/stringers)）与 60fps 物理动效，全离线运行、完整保留 EXIF。
 
-> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.1.0`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
+> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.2.0`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
 
 ---
 
@@ -16,11 +16,11 @@
   - **摄影算法（极速通道）**：纯 Kotlin 高光感知曲线 + 区域显著性抑制 + YCbCr 肤色保护 + 导向滤波 + `P99` 动态峰值自适应，暗部零泛灰。
   - **ISO 21496-1 MPF 容器 + 无损 EXIF 拼回**：通过 `JpegMpfPatcher` 沿 `APP2 "MPF\0"`（`0xB002`）拆分主图与单通道 `ALPHA_8` Gainmap 副图，对主图单独写回 110+ EXIF 标签后重算 `Entry-1 DataOffset` 拼回，防止 `ExifInterface.saveAttributes()` 破坏尾部 Gainmap。
   - **全链路 HDR 激发**：`AndroidManifest.xml` 与 `MainActivity` 启用 `COLOR_MODE_HDR`，系统相册与 App 均可正确激发高光。
-- **精细相册筛选与无感落盘**
-  - 筛选器支持日期区间、文件体积（不大于 / 不小于 / 双端区间）、图片尺寸（长边 / 短边，不大于 / 不小于 / 双端区间）与压缩状态（全部 / 已压缩 / 未压缩），并在“已压缩”视图提供长按蓄力一键删除原图去重。
-  - 三种压缩算法：极致质量（WebP）/ 均衡（JPEG）/ 高效快速（JPEG 快编码）；开启 Ultra HDR 时自动封装为 ISO 21496-1 JPEG MPF 容器。
+- **精细相册筛选与时间全无痕落盘**
+  - 筛选器支持日期区间、文件体积（不大于 / 不小于 / 双端区间）、图片尺寸（长边 / 短边，覆盖 `1440` ～ `5300` / `6000` / `7680` 等精细档位）与压缩状态（全部 / 已压缩 / 未压缩），并在“已压缩”视图提供长按蓄力一键删除原图去重。
+  - 三种压缩算法：极致质量（WebP）/ 均衡（JPEG）/ 高效快速（JPEG 快编码）；长边/短边目标尺寸新增 `5300`、`6000`、`7680` 档位；开启 Ultra HDR 时自动封装为 ISO 21496-1 JPEG MPF 容器。
   - 实时选中统计 + 基于首张照片真实编码采样的体积预估（误差 ±20%）。
-  - 支持覆盖原图（API 30+ `MediaStore.createWriteRequest` 授权）或同相册保存副本（`_compressed` / `_compressed_hdr`），忠实保留原拍摄时间与目录结构。
+  - **三层时间同步机制**：导出完整继承原图 EXIF（含 `DateTimeOriginal`、`DateTimeDigitized`、`OffsetTime*`，绝不覆写 `ModifyDate` 为当前系统时间）、闭流后强制对齐物理文件系统 `mtime`/`atime`、同步 MediaStore `DATE_TAKEN`/`DATE_MODIFIED`/`DATE_ADDED` 并触发 `MediaScannerConnection.scanFile` 刷新索引；无 EXIF 截图/下载图自动以物理 `mtime` 兜底回填，确保系统相册及第三方应用排序完全不变。
 
 ---
 
@@ -35,6 +35,7 @@ app/src/main/
     ├── AppViewModel.kt                 # 全局状态与批量压缩/去重流程编排
     ├── data/
     │   ├── Models.kt                   # 相册/照片/筛选器/压缩与 HdrMode 模型
+    │   ├── TimePreserve.kt             # 三层时间无痕同步（EXIF + 物理 mtime/atime + MediaScanner）
     │   ├── MediaRepository.kt          # MediaStore 相册聚合、照片查询与副本识别
     │   ├── CompressionEngine.kt        # 解码/缩放/WebP·JPEG·UltraHDR 编码 + 预估采样
     │   ├── MediaWriter.kt              # 覆盖原图 / 同相册 _compressed(_hdr) 副本写入

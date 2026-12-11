@@ -165,6 +165,12 @@ object MediaRepository {
                     }
                     val taken = c.getLong(iDateTaken)
                     val added = c.getLong(iDateAdded)
+                    val modified = c.getLong(iDateModified)
+                    val resolvedTaken = when {
+                        taken > 0L -> taken
+                        modified > 0L -> modified * 1000L
+                        else -> added * 1000L
+                    }
                     list += PhotoItem(
                         id = id,
                         bucketId = bucketId,
@@ -172,10 +178,10 @@ object MediaRepository {
                         size = size,
                         width = w,
                         height = h,
-                        dateTaken = if (taken > 0) taken else added * 1000L,
+                        dateTaken = resolvedTaken,
                         mimeType = c.getString(iMime) ?: "image/jpeg",
                         dateAdded = added,
-                        dateModified = c.getLong(iDateModified),
+                        dateModified = modified,
                         relativePath = if (Build.VERSION.SDK_INT >= 29) c.getString(iPath) else null,
                         dataPath = dataPath,
                         orientation = c.getInt(iOrient),

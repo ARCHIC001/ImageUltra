@@ -2,6 +2,7 @@ package com.imgzip.compressor.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -12,15 +13,25 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 /**
- * 压缩结果的落盘策略：
- *  - 覆盖原图：API 30+ 通过 MediaStore.createWriteRequest 系统授权后原位写入并更新元数据；
+ * 压缩结果的落盘策略（含三层时间无痕对齐）：
+ *  - 覆盖原图：API 30+ 通过 MediaStore.createWriteRequest 系统授权后原位写入；
  *              API 29- 直接以写模式打开原 URI（需 WRITE_EXTERNAL_STORAGE）。
- *  - 保存副本：插入到与原图相同的 RELATIVE_PATH（相册），保留拍摄时间，名称加 _compressed 后缀。
+ *  - 保存副本：插入到与原图相同的 RELATIVE_PATH（相册），名称加 _compressed(_hdr) 后缀。
+ *  - 写完关闭流后，强制对齐物理文件 mtime/atime，触发 MediaScannerConnection.scanFile 刷新索引，
+ *    并同步 MediaStore DATE_TAKEN / DATE_MODIFIED / DATE_ADDED。
  */
 object MediaWriter {
 
-    suspend fun writeOverwrite(ctx: Context, item: PhotoItem, result: CompressionEngine.CompressResult): Boolean {
+    suspend fun writeOverwrite(
+        ctx: Context,
+        item: PhotoItem,
+        result: CompressionEngine.CompressResult,
+    ): Boolean {
         val resolver = ctx.contentResolver
+        val baseMillis = resolveBaseMillis(item, result)
+        val baseSec = (baseMillis / 1000L).coerceAtLeast(0L)
+        val mimeType = mimeTypeFor(result)
+
         return try {
             if (Build.VERSION.SDK_INT >= 30) {
                 resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
@@ -29,54 +40,65 @@ object MediaWriter {
             } else {
                 resolver.openOutputStream(item.uri, "w")?.use { out ->
                     result.tempFile.inputStream().use { it.copyTo(out) }
+                    out.flush()
                 } ?: return false
             }
-            // 更新媒体库元数据（SIZE/WIDTH/HEIGHT/MIME），画廊即可无感刷新
+
+            // 文件流已关闭：更新物理文件 mtime/atime，再刷新媒体库并同步 MediaStore 时间索引
+            val physicalPath = TimePreserve.queryMediaFilePath(ctx, item.uri) ?: item.dataPath
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
+            TimePreserve.scanFileAndAwait(ctx, physicalPath, mimeType)
+
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.SIZE, result.bytes)
                 put(MediaStore.Images.Media.WIDTH, result.width)
                 put(MediaStore.Images.Media.HEIGHT, result.height)
-                if (result.format == android.graphics.Bitmap.CompressFormat.WEBP_LOSSY) {
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/webp")
-                } else if (result.isUltraHdr) {
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (result.format == Bitmap.CompressFormat.WEBP_LOSSY || result.isUltraHdr) {
+                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
                 }
-                // 不改写 DATE_TAKEN/DATE_ADDED/DATE_MODIFIED：时间戳保持与源文件一致
+                if (baseMillis > 0L) {
+                    put(MediaStore.Images.Media.DATE_TAKEN, baseMillis)
+                    put(MediaStore.Images.Media.DATE_MODIFIED, baseSec)
+                }
             }
-            try {
-                resolver.update(item.uri, values, null, null)
-            } catch (_: Exception) {
+            runCatching { resolver.update(item.uri, values, null, null) }
+            if (baseSec > 0L) {
+                syncDateAddedSafely(ctx, item.uri, baseSec)
             }
+            // 二次兜底：防止 MediaProvider update 重写物理 mtime
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
             true
         } catch (_: Exception) {
             false
         }
     }
 
-    suspend fun writeCopy(ctx: Context, item: PhotoItem, result: CompressionEngine.CompressResult): Uri? {
+    suspend fun writeCopy(
+        ctx: Context,
+        item: PhotoItem,
+        result: CompressionEngine.CompressResult,
+    ): Uri? {
         val resolver = ctx.contentResolver
-        val ext = if (result.format == android.graphics.Bitmap.CompressFormat.WEBP_LOSSY) "webp" else "jpg"
+        val ext = if (result.format == Bitmap.CompressFormat.WEBP_LOSSY) "webp" else "jpg"
+        val mimeType = mimeTypeFor(result)
         val base = item.name.substringBeforeLast('.').ifBlank { "IMG_${item.id}" }
         val suffix = if (result.isUltraHdr) "_compressed_hdr" else "_compressed"
         val newName = "${base}${suffix}.$ext"
+
+        val baseMillis = resolveBaseMillis(item, result)
+        val baseSec = (baseMillis / 1000L).coerceAtLeast(0L)
+
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, newName)
-            put(MediaStore.Images.Media.MIME_TYPE,
-                if (result.format == android.graphics.Bitmap.CompressFormat.WEBP_LOSSY) "image/webp" else "image/jpeg")
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
             put(MediaStore.Images.Media.WIDTH, result.width)
             put(MediaStore.Images.Media.HEIGHT, result.height)
             put(MediaStore.Images.Media.SIZE, result.bytes)
-            put(MediaStore.Images.Media.DATE_TAKEN, item.dateTaken)
-            // 时间戳忠实于源文件：DATE_ADDED/DATE_MODIFIED 一律沿用原图，
-            // 避免 PS 导出等无 EXIF 的图压缩后被排到“现在”
-            put(
-                MediaStore.Images.Media.DATE_ADDED,
-                item.dateAdded.takeIf { it > 0 } ?: (item.dateTaken / 1000L),
-            )
-            put(
-                MediaStore.Images.Media.DATE_MODIFIED,
-                item.dateModified.takeIf { it > 0 } ?: (item.dateAdded.takeIf { it > 0 } ?: (item.dateTaken / 1000L)),
-            )
+            if (baseMillis > 0L) {
+                put(MediaStore.Images.Media.DATE_TAKEN, baseMillis)
+                put(MediaStore.Images.Media.DATE_ADDED, baseSec)
+                put(MediaStore.Images.Media.DATE_MODIFIED, baseSec)
+            }
         }
 
         if (Build.VERSION.SDK_INT >= 29) {
@@ -86,45 +108,90 @@ object MediaWriter {
             val written = try {
                 resolver.openOutputStream(uri, "w")?.use { out ->
                     result.tempFile.inputStream().use { it.copyTo(out) }
-                } != null
+                    out.flush()
+                    true
+                } ?: false
             } catch (_: Exception) {
                 false
             }
             if (!written) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (_: Exception) {
-                }
+                runCatching { resolver.delete(uri, null, null) }
                 return null
             }
+
+            // 解除 IS_PENDING 并同时带上目标时间戳
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            try {
-                resolver.update(uri, values, null, null)
-            } catch (_: Exception) {
+            if (baseMillis > 0L) {
+                values.put(MediaStore.Images.Media.DATE_TAKEN, baseMillis)
+                values.put(MediaStore.Images.Media.DATE_MODIFIED, baseSec)
             }
+            runCatching { resolver.update(uri, values, null, null) }
+
+            // 对齐磁盘物理 mtime/atime -> 触发 MediaScannerConnection 刷新 -> 再次同步 MediaStore 索引
+            val physicalPath = TimePreserve.queryMediaFilePath(ctx, uri)
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
+            TimePreserve.scanFileAndAwait(ctx, physicalPath, mimeType)
+            syncMediaStoreTimestamps(ctx, uri, baseMillis, baseSec)
+            TimePreserve.applyFileTimestamps(physicalPath, baseMillis)
             return uri
         } else {
             // API 26-28：直接写原相册目录（DATA 路径）
             val dir = item.dataPath?.substringBeforeLast('/') ?: return null
-            values.put(MediaStore.Images.Media.DATA, "$dir/$newName")
+            val targetPath = "$dir/$newName"
+            @Suppress("DEPRECATION")
+            values.put(MediaStore.Images.Media.DATA, targetPath)
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
             val written = try {
                 resolver.openOutputStream(uri, "w")?.use { out ->
                     result.tempFile.inputStream().use { it.copyTo(out) }
-                } != null
+                    out.flush()
+                    true
+                } ?: false
             } catch (_: Exception) {
                 false
             }
             if (!written) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (_: Exception) {
-                }
+                runCatching { resolver.delete(uri, null, null) }
                 return null
             }
+            TimePreserve.applyFileTimestamps(targetPath, baseMillis)
+            TimePreserve.scanFileAndAwait(ctx, targetPath, mimeType)
+            syncMediaStoreTimestamps(ctx, uri, baseMillis, baseSec)
+            TimePreserve.applyFileTimestamps(targetPath, baseMillis)
             return uri
         }
+    }
+
+    private fun resolveBaseMillis(item: PhotoItem, result: CompressionEngine.CompressResult): Long =
+        when {
+            result.baseTimeMillis > 0L -> result.baseTimeMillis
+            item.dateTaken > 0L -> item.dateTaken
+            item.dateModified > 0L -> item.dateModified * 1000L
+            item.dateAdded > 0L -> item.dateAdded * 1000L
+            else -> System.currentTimeMillis()
+        }
+
+    private fun mimeTypeFor(result: CompressionEngine.CompressResult): String =
+        if (result.format == Bitmap.CompressFormat.WEBP_LOSSY) "image/webp" else "image/jpeg"
+
+    private fun syncMediaStoreTimestamps(ctx: Context, uri: Uri, baseMillis: Long, baseSec: Long) {
+        if (baseMillis <= 0L) return
+        val resolver = ctx.contentResolver
+        val tv = ContentValues().apply {
+            put(MediaStore.Images.Media.DATE_TAKEN, baseMillis)
+            put(MediaStore.Images.Media.DATE_MODIFIED, baseSec)
+        }
+        runCatching { resolver.update(uri, tv, null, null) }
+        syncDateAddedSafely(ctx, uri, baseSec)
+    }
+
+    private fun syncDateAddedSafely(ctx: Context, uri: Uri, baseSec: Long) {
+        if (baseSec <= 0L) return
+        val av = ContentValues().apply {
+            put(MediaStore.Images.Media.DATE_ADDED, baseSec)
+        }
+        runCatching { ctx.contentResolver.update(uri, av, null, null) }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -145,5 +212,6 @@ object MediaWriter {
             }
         }
         fos.flush()
+        runCatching { channel.force(true) }
     }
 }

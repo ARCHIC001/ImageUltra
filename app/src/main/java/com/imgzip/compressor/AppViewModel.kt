@@ -219,7 +219,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var savedBytes = 0L
             for ((index, item) in targets.withIndex()) {
                 try {
-                    val res = CompressionEngine.compressOne(appContext(), item.uri, cfg, item.dateTaken)
+                    val res = CompressionEngine.compressOne(
+                        ctx = appContext(),
+                        uri = item.uri,
+                        cfg = cfg,
+                        fallbackDateTaken = item.dateTaken,
+                        fallbackModifiedSec = item.dateModified,
+                        fallbackAddedSec = item.dateAdded,
+                    )
                     val ok = if (cfg.saveMode == SaveMode.OVERWRITE) {
                         MediaWriter.writeOverwrite(appContext(), item, res)
                     } else {

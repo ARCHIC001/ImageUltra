@@ -13,9 +13,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -40,6 +37,7 @@ object CompressionEngine {
         val bytes: Long,
         val format: Bitmap.CompressFormat,
         val isUltraHdr: Boolean = false,
+        val baseTimeMillis: Long = 0L,
     )
 
     /** 依据设置计算目标尺寸（默认只缩不放；关闭“不放大”时允许放大到档位；自动取偶） */
@@ -120,13 +118,24 @@ object CompressionEngine {
             }
         }
 
-    /** 压缩单张图片到缓存临时文件（含 EXIF 全量回写），返回结果 */
+    /** 压缩单张图片到缓存临时文件（含 EXIF 全量回写与三层时间对齐），返回结果 */
     suspend fun compressOne(
         ctx: Context,
         uri: Uri,
         cfg: CompressSettings,
         fallbackDateTaken: Long = 0L,
+        fallbackModifiedSec: Long = 0L,
+        fallbackAddedSec: Long = 0L,
     ): CompressResult = withContext(Dispatchers.IO) {
+            // 优先锁定原图统一时间基准（EXIF DateTimeOriginal > mtime > ctime > 兜底）
+            val timeMeta = TimePreserve.resolveSourceTime(
+                ctx = ctx,
+                uri = uri,
+                fallbackDateTaken = fallbackDateTaken,
+                fallbackModifiedSec = fallbackModifiedSec,
+                fallbackAddedSec = fallbackAddedSec,
+            )
+
             val bounds = MediaRepository.decodeBounds(ctx, uri)
                 ?: throw IOException("无法读取图片信息")
             val (tW, tH) = computeTarget(bounds.first, bounds.second, cfg)
@@ -171,52 +180,92 @@ object CompressionEngine {
             try {
                 if (useUltraHdr) {
                     UltraHdrWriter.patchExifPreservingGainmap(temp) { primaryFile ->
-                        writeExifToFile(ctx, uri, primaryFile, fallbackDateTaken)
+                        writeExifToFile(ctx, uri, primaryFile, timeMeta)
                     }
                 } else {
-                    writeExifToFile(ctx, uri, temp, fallbackDateTaken)
+                    writeExifToFile(ctx, uri, temp, timeMeta)
                 }
             } catch (_: Exception) {
                 // EXIF 写入失败不中断压缩流程
             }
-            CompressResult(temp, tW, tH, temp.length(), format, isUltraHdr = useUltraHdr)
+            // 对齐缓存文件物理 mtime / atime
+            TimePreserve.applyFileTimestamps(temp.absolutePath, timeMeta.baseMillis)
+            CompressResult(
+                tempFile = temp,
+                width = tW,
+                height = tH,
+                bytes = temp.length(),
+                format = format,
+                isUltraHdr = useUltraHdr,
+                baseTimeMillis = timeMeta.baseMillis,
+            )
         }
 
-    private fun writeExifToFile(ctx: Context, srcUri: Uri, targetFile: File, fallbackDateTaken: Long) {
+    private fun writeExifToFile(
+        ctx: Context,
+        srcUri: Uri,
+        targetFile: File,
+        timeMeta: TimePreserve.TimeMeta,
+    ) {
         val outExif = ExifInterface(targetFile.absolutePath)
-        copyExif(ctx, srcUri, outExif)
-        // 无 EXIF 拍摄时间的照片（如 PS 导出）：用系统创建时间兜底写回 EXIF
-        if (fallbackDateTaken > 0 &&
-            outExif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrEmpty()
-        ) {
-            val ts = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
-                .withZone(ZoneId.systemDefault())
-                .format(Instant.ofEpochMilli(fallbackDateTaken))
+        copyExifAttributesOnly(ctx, srcUri, outExif)
+
+        if (timeMeta.hasExifOriginal && !timeMeta.exifOriginalRaw.isNullOrBlank()) {
+            // 原图已有拍摄时间：无损继承原拍摄时间、数字化时间与时区偏移
+            outExif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, timeMeta.exifOriginalRaw)
+            val digitized = timeMeta.exifDigitizedRaw ?: timeMeta.exifOriginalRaw
+            outExif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, digitized)
+            // 严禁将 ModifyDate (DateTime) 覆写为当前系统时间：有原值保原值，无原值与 DateTimeOriginal 对齐
+            val modifyDate = timeMeta.exifDateTimeRaw ?: timeMeta.exifOriginalRaw
+            outExif.setAttribute(ExifInterface.TAG_DATETIME, modifyDate)
+            timeMeta.offsetOriginal?.let { outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, it) }
+            (timeMeta.offsetDigitized ?: timeMeta.offsetOriginal)?.let {
+                outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, it)
+            }
+            (timeMeta.offsetDateTime ?: timeMeta.offsetOriginal)?.let {
+                outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME, it)
+            }
+        } else if (timeMeta.baseMillis > 0L) {
+            // 边界兜底（纯截图 / 无 EXIF 下载图）：以原文件 mtime 为基准补全 EXIF 时间与时区
+            val ts = TimePreserve.formatExifDateTime(timeMeta.baseMillis)
+            val offset = TimePreserve.formatExifOffset(timeMeta.baseMillis)
             outExif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, ts)
-            outExif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, ts)
-            outExif.setAttribute(ExifInterface.TAG_DATETIME, ts)
-            outExif.saveAttributes()
+            outExif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, timeMeta.exifDigitizedRaw ?: ts)
+            outExif.setAttribute(ExifInterface.TAG_DATETIME, timeMeta.exifDateTimeRaw ?: ts)
+            outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, timeMeta.offsetOriginal ?: offset)
+            outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, timeMeta.offsetDigitized ?: offset)
+            outExif.setAttribute(ExifInterface.TAG_OFFSET_TIME, timeMeta.offsetDateTime ?: offset)
+        }
+        outExif.saveAttributes()
+    }
+
+    /** 把原图全部可读 EXIF 标签复制到目标 ExifInterface（由调用方统一 saveAttributes） */
+    private fun copyExifAttributesOnly(ctx: Context, uri: Uri, out: ExifInterface) {
+        val src = try {
+            if (uri.scheme == "file" && uri.path != null) {
+                ExifInterface(uri.path!!)
+            } else {
+                ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    ExifInterface(pfd.fileDescriptor)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return
+
+        for (tag in EXIF_TAGS) {
+            val v = src.getAttribute(tag) ?: continue
+            try {
+                out.setAttribute(tag, v)
+            } catch (_: Exception) {
+                // 个别标签写不进去不影响整体
+            }
         }
     }
 
     /** 把原图全部可读 EXIF 标签复制到输出文件 */
     fun copyExif(ctx: Context, uri: Uri, out: ExifInterface) {
-        val pfd = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return
-        pfd.use {
-            val src = try {
-                ExifInterface(it.fileDescriptor)
-            } catch (_: Exception) {
-                return
-            }
-            for (tag in EXIF_TAGS) {
-                val v = src.getAttribute(tag) ?: continue
-                try {
-                    out.setAttribute(tag, v)
-                } catch (_: Exception) {
-                    // 个别标签写不进去不影响整体
-                }
-            }
-        }
+        copyExifAttributesOnly(ctx, uri, out)
         try {
             out.saveAttributes()
         } catch (_: Exception) {
@@ -309,6 +358,9 @@ object CompressionEngine {
         ExifInterface.TAG_MODEL,
         ExifInterface.TAG_NEW_SUBFILE_TYPE,
         ExifInterface.TAG_OECF,
+        ExifInterface.TAG_OFFSET_TIME,
+        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
         ExifInterface.TAG_ORIENTATION,
         ExifInterface.TAG_PIXEL_X_DIMENSION,
         ExifInterface.TAG_PIXEL_Y_DIMENSION,

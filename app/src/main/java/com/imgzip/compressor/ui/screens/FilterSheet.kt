@@ -65,16 +65,16 @@ import kotlin.math.abs
 
 private val SIZE_STOPS = listOf(512_000L, 1L shl 20, 2L shl 20, 5L shl 20, 10L shl 20, 20L shl 20)
 private val SIZE_LABELS = listOf("500K", "1M", "2M", "5M", "10M", "20M", "不限")
-private val DIM_STOPS = listOf(1440, 2160, 3200, 4320)
-private val DIM_LABELS = listOf("不限", "1440", "2160", "3200", "4320")
+private val DIM_STOPS = listOf(1440, 2160, 3200, 4320, 5300, 6000, 7680)
+private val DIM_LABELS = listOf("不限", "1440", "2160", "3200", "4320", "5300", "6000", "7680")
 
 private val RANGE_SIZE_STOPS = listOf(
     0L, 512_000L, 1L shl 20, 2L shl 20, 5L shl 20, 7L shl 20,
     10L shl 20, 15L shl 20, 20L shl 20, 30L shl 20, 50L shl 20, Long.MAX_VALUE,
 )
 private val RANGE_SIZE_LABELS = listOf("0", "500K", "1M", "2M", "5M", "7M", "10M", "15M", "20M", "30M", "50M", "不限")
-private val RANGE_DIM_STOPS = listOf(0, 1440, 2160, 3200, 4320, Int.MAX_VALUE)
-private val RANGE_DIM_LABELS = listOf("0", "1440", "2160", "3200", "4320", "不限")
+private val RANGE_DIM_STOPS = listOf(0, 1440, 2160, 3200, 4320, 5300, 6000, 7680, Int.MAX_VALUE)
+private val RANGE_DIM_LABELS = listOf("0", "1440", "2160", "3200", "4320", "5300", "6000", "7680", "不限")
 
 /** Iris Keepsake 筛选底部面板（34dp 顶部大圆角纯白抽屉 + 柔紫微滑轨 + 唯一鸢尾紫完成钮） */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -479,7 +479,11 @@ private fun SingleDimSlider(draft: FilterState, onChange: (FilterState) -> Unit)
         if (found < 0) 0 else found + 1
     } ?: 0
 
-    val axisLabels = remember { DIM_LABELS.indices.associateWith { DIM_LABELS[it] } }
+    val axisLabels = remember {
+        listOf(0, 1, 3, 5, DIM_LABELS.lastIndex)
+            .filter { it in DIM_LABELS.indices }
+            .associateWith { DIM_LABELS[it] }
+    }
 
     KeepsakeTickSlider(
         stepCount = DIM_LABELS.size,

@@ -284,10 +284,10 @@ fun CompressScreen(vm: AppViewModel) {
                     )
                     Spacer(Modifier.height(12.dp))
                     val dimAxisLabels = remember(tierLabels) {
-                        val picks = if (tierLabels.size <= 7) {
-                            listOf(0, 1, 2, 4, tierLabels.lastIndex)
+                        val picks = if (tierLabels.size <= 8) {
+                            listOf(0, 2, 4, 5, tierLabels.lastIndex)
                         } else {
-                            listOf(0, 2, 4, 7, tierLabels.lastIndex)
+                            listOf(0, 3, 8, 10, tierLabels.lastIndex)
                         }
                         picks.filter { it in tierLabels.indices }.associateWith { tierLabels[it] }
                     }
