@@ -218,7 +218,7 @@ fun AlbumListScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.History,
                                     contentDescription = null,
-                                    tint = c.hueIris,
+                                    tint = c.hueTeal,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }

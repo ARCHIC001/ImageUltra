@@ -48,6 +48,13 @@ object BatchWorkRunner {
         }
     }
 
+    fun cancelTimeScan() {
+        scanJob?.cancel()
+        if (_timeScanUi.value is TimeScanUiState.Scanning) {
+            _timeScanUi.value = TimeScanUiState.Idle
+        }
+    }
+
     fun resetTimeRestoreDialog() {
         if (_timeRestoreUi.value !is TimeRestoreUiState.Running) {
             _timeRestoreUi.value = TimeRestoreUiState.Idle

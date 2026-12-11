@@ -154,9 +154,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
         }
         _timeScopeDirty.value = false
+        _selectedTimeIssueIds.value = emptySet()
+        BatchWorkRunner.resetTimeStates()
         _inCompress.value = false
         _inTimeRestore.value = true
-        scanTimeIssues()
     }
 
     fun closeTimeRestore() {
@@ -167,20 +168,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setTimeRestoreScope(scope: TimeRestoreScope) {
         if (_timeRestoreScope.value == scope) return
         _timeRestoreScope.value = scope
-        scanTimeIssues()
+        if (timeScanUi.value !is TimeScanUiState.Idle) {
+            BatchWorkRunner.cancelTimeScan()
+            _timeScopeDirty.value = timeScanUi.value is TimeScanUiState.Ready
+        }
     }
 
     fun setTimeAllAlbums(all: Boolean) {
         if (_timeAllAlbums.value == all) return
         _timeAllAlbums.value = all
-        if (all) {
-            _timeScopeDirty.value = false
-            scanTimeIssues()
-        } else {
-            if (_timeSelectedBucketIds.value.isEmpty()) {
-                _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
-            }
-            _timeScopeDirty.value = true
+        if (!all && _timeSelectedBucketIds.value.isEmpty()) {
+            _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
+        }
+        if (timeScanUi.value !is TimeScanUiState.Idle) {
+            BatchWorkRunner.cancelTimeScan()
+            _timeScopeDirty.value = timeScanUi.value is TimeScanUiState.Ready
         }
     }
 
@@ -189,19 +191,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _timeSelectedBucketIds.value = _timeSelectedBucketIds.value.let {
             if (bucketId in it) it - bucketId else it + bucketId
         }
-        _timeScopeDirty.value = true
+        if (timeScanUi.value !is TimeScanUiState.Idle) {
+            BatchWorkRunner.cancelTimeScan()
+            _timeScopeDirty.value = timeScanUi.value is TimeScanUiState.Ready
+        }
     }
 
     fun selectAllTimeAlbums() {
         _timeAllAlbums.value = false
         _timeSelectedBucketIds.value = _albums.value.map { it.bucketId }.toSet()
-        _timeScopeDirty.value = true
+        if (timeScanUi.value !is TimeScanUiState.Idle) {
+            BatchWorkRunner.cancelTimeScan()
+            _timeScopeDirty.value = timeScanUi.value is TimeScanUiState.Ready
+        }
     }
 
     fun clearTimeAlbums() {
         _timeAllAlbums.value = false
         _timeSelectedBucketIds.value = emptySet()
-        _timeScopeDirty.value = true
+        if (timeScanUi.value !is TimeScanUiState.Idle) {
+            BatchWorkRunner.cancelTimeScan()
+            _timeScopeDirty.value = timeScanUi.value is TimeScanUiState.Ready
+        }
+    }
+
+    fun cancelTimeScan() {
+        BatchWorkRunner.cancelTimeScan()
     }
 
     fun toggleTimeIssue(photoId: Long) {

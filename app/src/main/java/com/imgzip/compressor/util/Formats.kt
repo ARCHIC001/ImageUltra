@@ -21,8 +21,22 @@ fun formatBytes(bytes: Long): String {
 // SimpleDateFormat 创建开销大且拖动气泡/筛选日期在主线程高频调用，
 // 复用单例（SimpleDateFormat 非线程安全，但本应用只在主线程使用）
 private val dateFormat by lazy { SimpleDateFormat("yyyy年M月d日", Locale.CHINA) }
+private val dateTimeFormatter by lazy {
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+}
 
 fun formatDate(millis: Long): String = dateFormat.format(Date(millis))
+
+/** 将毫秒时间戳格式化为标准可读日期时间（yyyy-MM-dd HH:mm:ss，绝不使用 EXIF 冒号分隔年月日） */
+fun formatDateTime(millis: Long, offsetStr: String? = null): String {
+    if (millis <= 0L) return "--"
+    val zone = offsetStr?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+        runCatching {
+            if (raw.equals("Z", ignoreCase = true)) ZoneOffset.UTC else ZoneOffset.of(raw)
+        }.getOrNull()
+    } ?: ZoneId.systemDefault()
+    return dateTimeFormatter.withZone(zone).format(Instant.ofEpochMilli(millis))
+}
 
 /** 解析 "500K" / "1.5MB" / "2GB" 等用户输入，返回字节数；解析失败返回 null */
 fun parseSize(input: String): Long? {

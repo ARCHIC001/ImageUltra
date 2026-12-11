@@ -332,6 +332,36 @@ object TimePreserve {
         }.getOrNull()
     }
 
+    /** 三层时间一致性容差（60 秒）：过滤相机 HDR+/夜景合成导致的正常落盘延迟，避免误判正常照片 */
+    const val TIME_TOLERANCE_MS: Long = 60_000L
+    const val TIME_TOLERANCE_SEC: Long = 60L
+
+    /** 仅 JPEG / WebP / PNG 支持通过 ExifInterface 安全回写 EXIF，避免 HEIC/DNG 等格式产生无法修复的假阳性 */
+    fun canWriteExif(mimeType: String): Boolean =
+        mimeType.equals("image/jpeg", ignoreCase = true) ||
+            mimeType.equals("image/jpg", ignoreCase = true) ||
+            mimeType.equals("image/webp", ignoreCase = true) ||
+            mimeType.equals("image/png", ignoreCase = true)
+
+    private fun isExifDateMismatched(
+        rawTag: String?,
+        tagOffset: String?,
+        targetMillis: Long,
+        fallbackOffset: String,
+    ): Boolean {
+        val trimmed = rawTag?.trim()
+        if (trimmed.isNullOrEmpty()) return false
+        val parsed = parseExifTimestampMillis(trimmed, tagOffset ?: fallbackOffset) ?: return true
+        return kotlin.math.abs(parsed - targetMillis) > TIME_TOLERANCE_MS
+    }
+
+    private fun isExplicitOffsetMismatched(rawOffset: String?, resolvedOffset: String): Boolean {
+        val trimmed = rawOffset?.trim()
+        if (trimmed.isNullOrEmpty()) return false
+        val normalized = if (trimmed.equals("Z", ignoreCase = true)) "+00:00" else trimmed
+        return normalized != resolvedOffset
+    }
+
     /**
      * 检测单张照片的三层时间一致性，返回包含修复方案的 [TimeAuditItem]。
      * 若照片及同目录原图均无可用原始 EXIF 拍摄时间，返回 null（不凭空篡改时间戳）。
@@ -397,23 +427,25 @@ object TimePreserve {
         val resolvedOffset = targetOffset ?: formatExifOffset(resolvedMillis)
         val resolvedSec = resolvedMillis / 1000L
 
-        val needsExifFix = snap.origRaw != resolvedExifStr ||
-            snap.digRaw != resolvedExifStr ||
-            snap.dtRaw != resolvedExifStr ||
-            normalizeExifOffset(snap.offOrig, resolvedMillis) != resolvedOffset ||
-            snap.offOrig != resolvedOffset ||
-            snap.offDig != resolvedOffset ||
-            snap.offDt != resolvedOffset ||
-            (!targetSubSec.isNullOrEmpty() && (snap.subDig != targetSubSec || snap.subDt != targetSubSec))
+        // 仅在格式可写且存在实质 EXIF 时间冲突/缺失拍摄时间时标记异常；
+        // 不再因相机未写入可选 OffsetTime* / SubSecTime* / ModifyDate 而误杀正常原图
+        val needsExifFix = canWriteExif(photo.mimeType) && (
+            snap.origRaw.isNullOrBlank() ||
+                isExifDateMismatched(snap.dtRaw, snap.offDt, resolvedMillis, resolvedOffset) ||
+                isExifDateMismatched(snap.digRaw, snap.offDig, resolvedMillis, resolvedOffset) ||
+                isExplicitOffsetMismatched(snap.offOrig, resolvedOffset) ||
+                isExplicitOffsetMismatched(snap.offDt, resolvedOffset)
+            )
 
-        val needsPhysicalFix = diskMtimeMillis > 0L && kotlin.math.abs(diskMtimeMillis - resolvedMillis) > 2000L
+        val needsPhysicalFix = diskMtimeMillis > 0L &&
+            kotlin.math.abs(diskMtimeMillis - resolvedMillis) > TIME_TOLERANCE_MS
 
         val rawMs = queryRawMediaStoreTimes(ctx, photo.uri)
         val currentTaken = rawMs?.first ?: photo.dateTaken
         val currentModSec = rawMs?.second ?: photo.dateModified
         val needsMediaStoreFix = rawMs != null && (
-            currentTaken <= 0L || kotlin.math.abs(currentTaken - resolvedMillis) > 2000L ||
-                currentModSec <= 0L || kotlin.math.abs(currentModSec - resolvedSec) > 2L
+            currentTaken <= 0L || kotlin.math.abs(currentTaken - resolvedMillis) > TIME_TOLERANCE_MS ||
+                currentModSec <= 0L || kotlin.math.abs(currentModSec - resolvedSec) > TIME_TOLERANCE_SEC
             )
 
         return TimeAuditItem(

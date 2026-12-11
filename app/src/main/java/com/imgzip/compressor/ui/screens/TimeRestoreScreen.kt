@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
@@ -77,15 +76,23 @@ import com.imgzip.compressor.ui.components.WashSideStat
 import com.imgzip.compressor.ui.theme.KeepsakeRadii
 import com.imgzip.compressor.ui.theme.KeepsakeSpacing
 import com.imgzip.compressor.ui.theme.KeepsakeTheme
-import com.imgzip.compressor.util.formatDate
+import com.imgzip.compressor.ui.theme.TimeRestoreThemeOverride
+import com.imgzip.compressor.util.formatDateTime
 
 /**
- * 独立页：批量时间检测与无痕还原（Iris Keepsake 视觉规范）
+ * 独立页：批量时间检测与无痕还原（独立青瓷色系，与主压缩界面鸢尾紫区隔）
  * 支持扫描前多选目标相册、扫描后分相册批量勾选及单张精细勾选，
  * 借助 ForegroundService + WakeLock 后台保活执行三层时间无痕还原。
  */
 @Composable
 fun TimeRestoreScreen(vm: AppViewModel) {
+    TimeRestoreThemeOverride {
+        TimeRestoreScreenContent(vm)
+    }
+}
+
+@Composable
+private fun TimeRestoreScreenContent(vm: AppViewModel) {
     val c = KeepsakeTheme.colors
     val haptic = LocalHapticFeedback.current
     val albums by vm.albums.collectAsState()
@@ -199,7 +206,7 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                                         text = "全选",
                                         style = KeepsakeTheme.type.note,
                                         color = c.iris,
-                                        modifier = Modifier.clickable(enabled = scanning == null) {
+                                        modifier = Modifier.clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             vm.selectAllTimeAlbums()
                                         },
@@ -208,7 +215,7 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                                         text = "清空",
                                         style = KeepsakeTheme.type.note,
                                         color = c.grey,
-                                        modifier = Modifier.clickable(enabled = scanning == null) {
+                                        modifier = Modifier.clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             vm.clearTimeAlbums()
                                         },
@@ -254,7 +261,7 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                                         AlbumSelectRow(
                                             album = a,
                                             selected = a.bucketId in selectedBucketIds,
-                                            enabled = scanning == null,
+                                            enabled = true,
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 vm.toggleTimeAlbum(a.bucketId)
@@ -265,27 +272,6 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        if (scopeDirty) {
-                            if (selectedBucketIds.isEmpty()) {
-                                Text(
-                                    text = "请至少勾选 1 个相册后再开始检测",
-                                    style = KeepsakeTheme.type.note,
-                                    color = c.hueRose,
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            } else {
-                                KeepsakeSecondaryCapsule(
-                                    label = "按所选相册检测 (${selectedBucketIds.size})",
-                                    onClick = {
-                                        albumPickerExpanded = false
-                                        vm.scanTimeIssues()
-                                    },
-                                    onCard = false,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
                             }
                         }
                     }
@@ -299,12 +285,21 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                     summary != null -> summary.issueItems.size.toString()
                     else -> "0"
                 }
-                val unitPrimary = if (scanning != null) "张异常（扫描中）" else "张待还原"
+                val unitPrimary = when {
+                    scanning != null -> "张异常（扫描中）"
+                    summary != null -> "张待还原"
+                    else -> "待检测"
+                }
                 val unitSecondary = when {
                     scanning != null && scanning.total > 0 -> "已检测 ${scanning.done}/${scanning.total} 张"
                     scanning != null -> "正在读取照片列表…"
-                    summary != null -> "已选 $selectedIssueCount 张 · 共检测 ${summary.totalCandidates} 张"
-                    else -> "选择相册范围后开始扫描"
+                    summary != null -> buildString {
+                        append("已选 $selectedIssueCount 张 · 正常 ${summary.cleanCount} 张")
+                        if (summary.noOriginalExifCount > 0) {
+                            append(" · 无EXIF跳过 ${summary.noOriginalExifCount} 张")
+                        }
+                    }
+                    else -> "选定范围后点击下方「开始检测」"
                 }
                 val progressRatio = scanning?.let {
                     if (it.total > 0) it.done.toFloat() / it.total else 0.1f
@@ -318,12 +313,12 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                         WashSideStat(
                             icon = Icons.Rounded.CheckCircle,
                             figure = (summary?.cleanCount ?: 0).toString(),
-                            label = "时间完全一致",
+                            label = "时间正常",
                         ),
                         WashSideStat(
-                            icon = Icons.Rounded.History,
-                            figure = (summary?.exifMismatchCount ?: 0).toString(),
-                            label = "EXIF 修改时间偏差",
+                            icon = Icons.Rounded.PhotoLibrary,
+                            figure = (summary?.totalCandidates ?: 0).toString(),
+                            label = "已检测总数",
                         ),
                     ),
                     progressRatio = progressRatio,
@@ -342,7 +337,7 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = scanning == null) {
+                                    .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         vm.setTimeRestoreScope(s)
                                     }
@@ -375,6 +370,29 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                             }
                         }
                     }
+                }
+            }
+
+            /* —— 开始检测 / 范围变更重新检测按钮（仅在用户主动点击时触发扫描） —— */
+            if (scanning == null && (summary == null || scopeDirty)) {
+                item(key = "startScanBtn") {
+                    val canScan = allAlbums || selectedBucketIds.isNotEmpty()
+                    val scanLabel = when {
+                        !canScan -> "请先勾选至少 1 个相册"
+                        scopeDirty && allAlbums -> "范围已变更 · 重新全设备检测"
+                        scopeDirty -> "范围已变更 · 重新检测 (${selectedBucketIds.size} 个相册)"
+                        allAlbums -> "开始全设备检测"
+                        else -> "开始检测 (${selectedBucketIds.size} 个相册)"
+                    }
+                    KeepsakeIrisButton(
+                        label = scanLabel,
+                        enabled = canScan,
+                        onClick = {
+                            albumPickerExpanded = false
+                            vm.scanTimeIssues()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 
@@ -415,6 +433,13 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                                     .clip(KeepsakeRadii.Full),
                             )
                         }
+                        Spacer(Modifier.height(12.dp))
+                        KeepsakeSecondaryCapsule(
+                            label = "取消检测",
+                            onClick = { vm.cancelTimeScan() },
+                            onCard = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             } else if (summary != null) {
@@ -425,14 +450,26 @@ fun TimeRestoreScreen(vm: AppViewModel) {
                         KeepsakeCard {
                             AuditFactRow("已检测照片总数", "${summary.totalCandidates} 张")
                             KeepsakeHairline()
-                            AuditFactRow("EXIF 原始/ModifyDate 偏差", "${summary.exifMismatchCount} 张")
+                            AuditFactRow("时间正常（无需还原）", "${summary.cleanCount} 张")
                             KeepsakeHairline()
-                            AuditFactRow("文件物理修改时间 (mtime) 偏差", "${summary.physicalMismatchCount} 张")
-                            KeepsakeHairline()
-                            AuditFactRow("系统媒体库 (DATE_TAKEN / MODIFIED) 偏差", "${summary.mediaStoreMismatchCount} 张")
+                            AuditFactRow("异常待还原", "${summary.issueItems.size} 张")
                             if (summary.noOriginalExifCount > 0) {
                                 KeepsakeHairline()
                                 AuditFactRow("无原始 EXIF 时间（已跳过）", "${summary.noOriginalExifCount} 张")
+                            }
+                            if (summary.issueItems.isNotEmpty()) {
+                                KeepsakeHairline()
+                                Text(
+                                    text = "异常分项（单张照片可能同时存在多项偏差）",
+                                    style = KeepsakeTheme.type.micro,
+                                    color = c.grey,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                )
+                                AuditFactRow("EXIF 拍摄/修改时间偏差", "${summary.exifMismatchCount} 张")
+                                KeepsakeHairline()
+                                AuditFactRow("文件物理修改时间 (mtime) 偏差", "${summary.physicalMismatchCount} 张")
+                                KeepsakeHairline()
+                                AuditFactRow("系统媒体库时间偏差", "${summary.mediaStoreMismatchCount} 张")
                             }
                         }
                     }
@@ -753,7 +790,7 @@ private fun TimeAuditItemCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "还原至 ${audit.targetExifDateTime} (${audit.targetOffset})",
+                    text = "还原至 ${formatDateTime(audit.targetMillis, audit.targetOffset)} (${audit.targetOffset})",
                     style = KeepsakeTheme.type.note,
                     color = c.iris,
                     maxLines = 1,
@@ -761,7 +798,7 @@ private fun TimeAuditItemCard(
                 )
                 if (audit.currentDiskMtimeMillis > 0L || !albumName.isNullOrBlank()) {
                     val mtimePart = if (audit.currentDiskMtimeMillis > 0L) {
-                        "当前文件 ${formatDate(audit.currentDiskMtimeMillis)}${if (audit.fromSiblingOriginal) " · 继承原图" else ""}"
+                        "当前文件 ${formatDateTime(audit.currentDiskMtimeMillis)}${if (audit.fromSiblingOriginal) " · 继承原图" else ""}"
                     } else ""
                     val albumPart = if (!albumName.isNullOrBlank()) albumName else ""
                     val sub = listOf(albumPart, mtimePart).filter { it.isNotBlank() }.joinToString(" · ")

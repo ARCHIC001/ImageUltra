@@ -425,3 +425,67 @@ fun IMGZIPTheme(
         )
     }
 }
+
+/**
+ * 批量时间检测与还原模块专属配色覆盖（青瓷碧色 / 海盐青系），
+ * 与主压缩界面的鸢尾紫体系清晰区隔，同时完整保留亮/暗模式一致性。
+ */
+@Composable
+fun TimeRestoreThemeOverride(content: @Composable () -> Unit) {
+    val base = KeepsakeTheme.colors
+    val overridden = if (base.isDark) {
+        base.copy(
+            ground = Color(0xFF0C1214),
+            groundTop = Color(0xFF101B1E),
+            card = Color(0xFF162023),
+            chip = Color(0xFF212E32),
+            chipOnGround = Color(0xFF1C272A),
+            hairline = Color(0xFF263539),
+            emptyOutline = Color(0xFF364A50),
+            iris = Color(0xFF199FA3),
+            irisTop = Color(0xFF26B4B8),
+            paleIris = Color(0xFF6BC7C9),
+            washTop = Color(0xFF2C7582),
+            washBottom = Color(0xFF478B84),
+            hueIris = Color(0xFF48BDC1),
+            haloPink = Color(0xFF1F3B42),
+            haloLilac = Color(0xFF1E4240),
+            haloIce = Color(0xFF1E3749),
+            suggestionStart = Color(0xFF17272B),
+            suggestionMid = Color(0xFF182A2A),
+            suggestionEnd = Color(0xFF192730),
+            washShadow = Color(0x382C7582),
+            irisShadow = Color(0x5C199FA3),
+            haloShadow = Color(0x3348BDC1),
+        )
+    } else {
+        base.copy(
+            ground = Color(0xFFEDF3F4),
+            groundTop = Color(0xFFF3F8F7),
+            card = Color(0xFFFFFFFF),
+            chip = Color(0xFFE4ECEE),
+            chipOnGround = Color(0xFFDCE7EA),
+            hairline = Color(0xFFE0EAEC),
+            emptyOutline = Color(0xFFCCD9DC),
+            iris = Color(0xFF0F8B8D),
+            irisTop = Color(0xFF1AA0A3),
+            paleIris = Color(0xFF6BC2C4),
+            washTop = Color(0xFF3D8A99),
+            washBottom = Color(0xFF5FA39B),
+            hueIris = Color(0xFF0F8B8D),
+            haloPink = Color(0xFFCDECE8),
+            haloLilac = Color(0xFFC9E8F2),
+            haloIce = Color(0xFFD9F0EA),
+            suggestionStart = Color(0xFFECF7F7),
+            suggestionMid = Color(0xFFEAF5F9),
+            suggestionEnd = Color(0xFFEDF7F3),
+            cardShadow = Color(0x12184952),
+            controlShadow = Color(0x1A184952),
+            washShadow = Color(0x473D8A99),
+            irisShadow = Color(0x5C0F8B8D),
+            haloShadow = Color(0x333D8A99),
+            sheetShadow = Color(0x24184952),
+        )
+    }
+    CompositionLocalProvider(LocalKeepsakeColors provides overridden, content = content)
+}

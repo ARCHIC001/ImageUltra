@@ -2,7 +2,7 @@
 
 按相册进行高质量图片压缩重组与端侧 **AI Ultra HDR** 导出的 Android 应用。基于 **Kotlin + Jetpack Compose** 构建，采用 **Iris Keepsake** 视觉体系（源自 [`DESIGN.md`](DESIGN.md) / [komako-workshop/stringers](https://github.com/komako-workshop/stringers)）与 60fps 物理动效，全离线运行、完整保留 EXIF。
 
-> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.3.1`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
+> **直接下载安装包（APK）**：前往 [GitHub Releases (`v1.3.2`)](https://github.com/ARCHIC001/ImageUltra/releases/latest) 下载 `ImageUltra.apk`（支持 Android 8.0+ `arm64-v8a`，Ultra HDR 增强需 Android 14+）。
 
 ---
 
